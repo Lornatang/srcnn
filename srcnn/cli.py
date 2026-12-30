@@ -17,7 +17,6 @@ import os
 from pathlib import Path
 
 from .config import PRETRAINED_DIR
-from .utils.files import MODEL_FILES, download_weights
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -32,9 +31,6 @@ def main(argv: list[str] | None = None) -> None:
     """
     parser = argparse.ArgumentParser(prog="srcnn", description="Image super-resolution with SRCNN in PyTorch")
     commands = parser.add_subparsers(dest="task", required=True)
-    download = commands.add_parser("download", help="Download and verify pretrained models")
-    models = sorted(MODEL_FILES)
-    download.add_argument("model", choices=[*models, "all"], help="A pretrained model or all three assets")
     training = commands.add_parser("train", help="Train or resume a model")
     evaluation = commands.add_parser("evaluate", help="Score the selected benchmarks")
     prediction = commands.add_parser("predict", help="Upscale a file or image directory")
@@ -55,10 +51,7 @@ def main(argv: list[str] | None = None) -> None:
     prediction.add_argument("--tile-size", type=int, help="Tile width and height in input pixels")
     prediction.add_argument("--tile-overlap", type=int, help="Context per edge in input pixels (automatic by default)")
     args = parser.parse_args(argv)
-    if args.task == "download":
-        for name in models if args.model == "all" else [args.model]:
-            print(download_weights(name))
-    elif args.task == "train":
+    if args.task == "train":
         from .engine.trainer import train
 
         run = train(args.config, device=args.device, resume=args.resume, initial_weights=args.initial_weights)

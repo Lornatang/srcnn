@@ -11,7 +11,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-import hashlib
 import random
 from pathlib import Path
 from unittest.mock import Mock
@@ -23,8 +22,7 @@ from srcnn import train
 from srcnn.engine.runtime import TrainingContext
 from srcnn.engine.trainer import Trainer
 from srcnn.models.networks import SRCNN
-from srcnn.utils import files
-from srcnn.utils.checkpoint import convert_legacy_checkpoint, load_checkpoint, load_weights, save_weights
+from srcnn.utils.checkpoint import load_checkpoint, load_weights, save_weights
 
 CPU = TrainingContext(torch.device("cpu"))
 
@@ -44,21 +42,6 @@ def test_weights_round_trip_and_reject_wrong_role(tmp_path):
     assert not loaded.training
     with pytest.raises(ValueError, match="generator"):
         load_weights(path, "discriminator")
-
-
-def test_legacy_checkpoint_conversion_preserves_predictions(tmp_path):
-    """Convert a legacy state_dict checkpoint without changing predictions."""
-    model = SRCNN(2, 4, 2).eval()
-    legacy = Path(tmp_path, "legacy.pth.tar")
-    torch.save({"epoch": 3, "state_dict": {"module." + key: value for key, value in model.state_dict().items()}}, legacy)
-    converted = convert_legacy_checkpoint(legacy, Path(tmp_path, "converted.pt"), scale=2, channels=4, mapping_channels=2)
-    loaded = load_weights(converted)
-    inputs = torch.rand(1, 1, 10, 12)
-    torch.testing.assert_close(model(inputs), loaded(inputs))
-    missing = Path(tmp_path, "missing-state.pt")
-    torch.save({"epoch": 1}, missing)
-    with pytest.raises(ValueError, match="legacy"):
-        convert_legacy_checkpoint(missing, Path(tmp_path, "bad.pt"))
 
 
 def test_checkpoint_freezes_state_before_async_write(tmp_path, sample_config):
@@ -120,50 +103,3 @@ def test_checkpoint_tracks_best_psnr_and_ssim(sample_config, tmp_path):
         loaded = load_weights(Path(tmp_path, f"{name}.pt"))
         assert loaded.reconstruction.bias.item() == value
     assert Path(tmp_path, "best.pt").read_bytes() == Path(tmp_path, "best_psnr.pt").read_bytes()
-
-
-def test_download_verifies_converts_and_reuses_weights(tmp_path, monkeypatch):
-    """Download a legacy checkpoint, verify it, convert and reuse the cached file."""
-    model_name = "srcnn-x2"
-    source_name = files.MODEL_FILES[model_name]
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-    token = "legacy.pth.tar"
-    legacy_model = SRCNN(2)
-    torch.save({"state_dict": legacy_model.state_dict()}, release_dir / token)
-    digest = hashlib.sha256((release_dir / token).read_bytes()).hexdigest()
-    monkeypatch.setattr(files, "DOWNLOAD_URL_TEMPLATE", release_dir.as_uri() + "/{drive_id}")
-    monkeypatch.setitem(files.DRIVE_IDS, model_name, token)
-    monkeypatch.setitem(files.CHECKSUMS, source_name, digest)
-    monkeypatch.chdir(tmp_path)
-    target = files.download_weights(model_name)
-    assert target == Path("results", "pretrained_models", "srcnn-x2.pt")
-    loaded = load_weights(target)
-    assert loaded.architecture == legacy_model.architecture
-    torch.testing.assert_close(loaded.state_dict(), legacy_model.state_dict())
-    (release_dir / token).unlink()
-    assert files.download_weights(model_name) == target
-
-
-def test_download_bad_checksum_keeps_destination_clean(tmp_path, monkeypatch):
-    """Reject downloaded bytes whose digest differs from the embedded manifest."""
-    model_name = "srcnn-x4"
-    source_name = files.MODEL_FILES[model_name]
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-    token = "bad.pth.tar"
-    (release_dir / token).write_bytes(b"truncated model")
-    monkeypatch.setattr(files, "DOWNLOAD_URL_TEMPLATE", release_dir.as_uri() + "/{drive_id}")
-    monkeypatch.setitem(files.DRIVE_IDS, model_name, token)
-    monkeypatch.setitem(files.CHECKSUMS, source_name, "0" * 64)
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="Checksum"):
-        files.download_weights(model_name)
-    assert not Path("results", "pretrained_models", "srcnn-x4.pt").exists()
-
-
-def test_download_rejects_unknown_model(tmp_path, monkeypatch):
-    """Reject unknown model names before any network request."""
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="Unknown model"):
-        files.download_weights("srcnn-x9")

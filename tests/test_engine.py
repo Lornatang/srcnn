@@ -305,24 +305,6 @@ def test_small_model_overfits_one_pair(sample_config):
     assert losses[-1] < losses[0] * 0.5
 
 
-def test_cli_download_dispatches_model_and_all(monkeypatch, capsys):
-    """Dispatch single-model and all-model download commands through the CLI."""
-    import srcnn.cli as cli
-
-    calls = []
-
-    def fake_download(name):
-        """Record a model name and return a stand-in path."""
-        calls.append(name)
-        return Path(name)
-
-    monkeypatch.setattr(cli, "download_weights", fake_download)
-    cli.main(["download", "srcnn-x2"])
-    assert calls == ["srcnn-x2"] and capsys.readouterr().out.strip() == "srcnn-x2"
-    cli.main(["download", "all"])
-    assert calls == ["srcnn-x2", "srcnn-x2", "srcnn-x3", "srcnn-x4"]
-
-
 def test_cli_import_does_not_load_torch():
     """Import the CLI without loading PyTorch."""
     result = check_output([sys.executable, "-c", "import sys; import srcnn.cli; print('torch' in sys.modules)"], text=True)

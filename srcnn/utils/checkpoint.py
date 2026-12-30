@@ -28,7 +28,7 @@ from srcnn.models.networks import SRCNN
 
 from .files import stage_output_file
 
-MODELS: dict[str, type[SRCNN]] = {"generator": SRCNN, "srcnn": SRCNN}
+MODELS: dict[str, type[SRCNN]] = {"generator": SRCNN}
 
 
 @dataclass
@@ -165,39 +165,11 @@ def load_weights(path: Path, kind: str = "generator") -> SRCNN:
     data = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(data, dict) or not isinstance(data.get("architecture"), dict) or not isinstance(data.get("parameters"), dict):
         raise ValueError(f"Expected standalone {kind} weights at {path}")
-    if kind not in MODELS or data.get("kind") != "generator":
+    if kind not in MODELS or data.get("kind") != kind:
         raise ValueError(f"Expected {kind} weights at {path}, got {data.get('kind')}")
     model = MODELS[kind](**data["architecture"])
     model.load_state_dict(data["parameters"])
     return model.eval()
-
-
-def convert_legacy_checkpoint(source: Path, target: Path, *, scale: int = 2, channels: int = 64, mapping_channels: int = 32) -> Path:
-    """Convert an SRCNN-PyTorch state_dict checkpoint into standalone weights.
-
-    Args:
-        source (Path): Legacy .pth.tar checkpoint containing a state_dict entry.
-        target (Path): Destination for the standalone file.
-        scale (int, optional): Upscaling factor used by the old training recipe. Defaults to 2.
-        channels (int, optional): Legacy first-layer width. Defaults to 64.
-        mapping_channels (int, optional): Legacy second-layer width. Defaults to 32.
-
-    Returns:
-        Path: Destination path of the converted standalone weights.
-
-    Raises:
-        ValueError: If the checkpoint does not contain compatible SRCNN parameters.
-    """
-    checkpoint = torch.load(source, map_location="cpu", weights_only=True)
-    state = checkpoint.get("state_dict") if isinstance(checkpoint, dict) else None
-    if not isinstance(state, dict):
-        raise ValueError(f"Expected a legacy state_dict checkpoint at {source}")
-    state = {key.removeprefix("module."): value for key, value in state.items()}
-    model = SRCNN(scale=scale, channels=channels, mapping_channels=mapping_channels)
-    model.load_state_dict(state, strict=True)
-    target = Path(target)
-    save_weights(target, model.eval())
-    return target
 
 
 def _snapshot_to_cpu(value: Any) -> Any:

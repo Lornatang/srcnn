@@ -30,7 +30,7 @@ train = ["srcnn-pytorch[data]", "tensorboard"]
 dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8", "types-PyYAML"]
 
 [tool.setuptools.package-data]
-srcnn = ["SHA256SUMS", "configs/*.yaml"]
+srcnn = ["configs/*.yaml"]
 
 [tool.setuptools.packages.find]
 namespaces = true

@@ -21,7 +21,7 @@ The CLI parses arguments and calls the same Python API used by library callers.
 2. training_context() resolves the device, rank and process count once.
    Trainer.fit() runs epochs; train_epoch() builds LR inputs and calls train_batch().
 3. Validation and standalone evaluation share evaluate_batches().
-4. checkpoint.py handles portable weights, legacy conversion and resumable training state.
+4. checkpoint.py handles portable weights and resumable training state.
 5. utils/image.py owns resampling, BT.601 conversion and image byte conversion.
 
 Keep implementations in named modules. Import internal symbols directly from their
@@ -54,5 +54,5 @@ Limit each line to 150 characters. Add behavioral tests alongside changes.
 | test_image.py | Crops, bicubic pre-upsampling (including 33-pixel sub-images) and YCbCr conversion |
 | test_metrics.py | PSNR and SSIM formulas |
 | test_data.py | Parquet schemas, stride-14 sub-image indexing, crop determinism and rank partition |
-| test_checkpoint.py | Portable weights, download verification, async snapshots, resume checks and legacy conversion |
+| test_checkpoint.py | Portable weights, async snapshots and resume checks |
 | test_engine.py | Training, central-region loss, recovery, evaluation, prediction, tiling and CLI |

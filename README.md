@@ -4,7 +4,7 @@ Train and upscale images with SRCNN at 2×, 3× or 4× in PyTorch.
 The models follow the final 9-5-5 / 64-32 architecture from [Dong et al.][paper].
 The recipes use BT.601 luminance after bicubic pre-upsampling, T91 stride-14 sub-images and epoch-based training.
 
-[Pretrained models][weights] · [Datasets](#datasets) · [Experiment guide](docs/experiments.md) · [Development](CONTRIBUTING.md)
+[Model weights][weights] · [Datasets](#datasets) · [Experiment guide](docs/experiments.md) · [Development](CONTRIBUTING.md)
 · [Code organization](CONTRIBUTING.md#code-organization)
 
 ## Quick start
@@ -18,8 +18,8 @@ The installation includes the `srcnn` command. You can also use `python -m srcnn
 git clone https://github.com/Lornatang/srcnn.git
 cd srcnn
 python -m pip install -e ".[train]"
-srcnn download srcnn-x2
-srcnn predict --input assets/butterfly_lr.png --output results/butterfly-x2.png
+srcnn train --config srcnn-x2
+srcnn predict --weights results/train/srcnn-x2/RUN/best.pt --input assets/butterfly_lr.png --output results/butterfly-x2.png
 ```
 
 | Input | SRCNN 2× |
@@ -32,9 +32,8 @@ A folder processes one image at a time by default.
 Use `--batch-size` to batch matching sizes, or `--tile-size` to process a large image in smaller regions.
 
 ```shell
-srcnn download srcnn-x4
-srcnn predict --weights results/pretrained_models/srcnn-x4.pt --input images --output results/upscaled --batch-size 2
-srcnn predict --input large.png --output results/large-x2.png --tile-size 128
+srcnn predict --weights results/train/srcnn-x4/RUN/best.pt --input images --output results/upscaled --batch-size 2
+srcnn predict --weights results/train/srcnn-x2/RUN/best.pt --input large.png --output results/large-x2.png --tile-size 128
 ```
 
 Tiles include context on each edge. The automatic margin is 8 input pixels for the published generators.
@@ -42,16 +41,16 @@ A smaller `--tile-overlap` saves memory but may introduce seams. The final image
 
 ## Model weights
 
-The pretrained T91 checkpoints are distributed on the legacy [Google Drive folder][legacy-weights] or
-[Baidu Drive][legacy-weights-baidu] (password `llot`).
-The downloader verifies each checkpoint against the SHA-256 manifest packaged with the code,
-converts it to a standalone `.pt` file and reuses verified local copies.
+Training exports standalone `.pt` files containing the architecture and parameters.
+Use `best.pt` for the selected checkpoint or `generator.pt` for the final network
+(live weights, or EMA when enabled).
 
-| Network | 2× | 3× | 4× |
+| Model | 2× | 3× | 4× |
 | --- | --- | --- | --- |
 | SRCNN | `srcnn-x2` | `srcnn-x3` | `srcnn-x4` |
 
-Use `srcnn download all` to fetch every model into `results/pretrained_models/`.
+Place standalone generators under `results/pretrained_models/` to use the default
+evaluation and prediction paths, or pass `--weights` explicitly.
 The models upscale the luminance channel after bicubic pre-upsampling and preserve input chroma.
 
 ## Datasets
@@ -79,9 +78,8 @@ All three [recipes](srcnn/configs/) ship with the Python package. The CLI and Py
 
 ```shell
 python -m pip install -e ".[data]"
-srcnn download srcnn-x2
-srcnn evaluate --config srcnn-x2
-srcnn evaluate --config srcnn-x2 --datasets Set14 BSD200 --output results/evaluation
+srcnn evaluate --config srcnn-x2 --weights results/train/srcnn-x2/RUN/best.pt
+srcnn evaluate --config srcnn-x2 --weights results/pretrained_models/srcnn-x2.pt --datasets Set14 BSD200 --output results/evaluation
 ```
 
 Each result includes the image count, PSNR and SSIM. The reported mean weights each benchmark equally.
@@ -89,8 +87,7 @@ PSNR and SSIM are computed on the BT.601 Y channel after cropping `scale` pixels
 
 ### Benchmark results
 
-The table lists the paper's final 9-5-5 / 64-32 ImageNet-trained model results (Tables II-IV).
-The downloadable legacy weights were trained on T91 with the original scripts, so their scores differ.
+The table lists reported paper results for the final 9-5-5 / 64-32 ImageNet-trained model (Tables II-IV).
 At 2×, 3× and 4×, 2, 3 and 4 pixels are cropped from each edge before computing PSNR and SSIM on the Y channel.
 
 | Model | Scale | Set5 PSNR (dB) | Set5 SSIM | Set14 PSNR (dB) | Set14 SSIM | BSD200 PSNR (dB) | BSD200 SSIM |
@@ -126,10 +123,9 @@ For two GPUs, launch one process per GPU. The default global batch of 16 gives e
 torchrun --standalone --nproc-per-node=2 --module srcnn train --config srcnn-x2 --device cuda
 ```
 
-To start training from the downloaded pretrained weights, pass `--initial-weights`.
+To fine-tune from an existing standalone generator, pass `--initial-weights`.
 
 ```shell
-srcnn download srcnn-x2
 srcnn train --config srcnn-x2 --initial-weights results/pretrained_models/srcnn-x2.pt
 ```
 
@@ -159,7 +155,7 @@ image = cv2.imread("assets/butterfly_lr.png")
 result = predictor(image)
 ```
 
-- `weights` is a generator file from `srcnn download` or `train`.
+- `weights` is a standalone generator file exported by `train` or supplied separately.
 - `device` accepts `"auto"`, `"cpu"`, or a CUDA device such as `"cuda:0"`.
 - `predict()` accepts a file or directory. A directory writes one output image per input file.
 - `batch_size`, `tile_size` and `tile_overlap` accept the same settings as the corresponding CLI options.
@@ -220,8 +216,6 @@ The project is distributed under the [Apache License 2.0](LICENSE).
 
 [paper]: https://arxiv.org/abs/1501.00092
 [weights]: #model-weights
-[legacy-weights]: https://drive.google.com/drive/folders/17ju2HN7Y6pyPK2CC_AqnAfTOe9_3hCQ8
-[legacy-weights-baidu]: https://pan.baidu.com/s/1yNs4rqIb004-NKEdKBJtYg?pwd=llot
 [t91]: https://huggingface.co/datasets/ChangyuLiu/T91/tree/210fc51fa382193caa765c33b88d318a8ff7389e
 [set5]: https://huggingface.co/datasets/ChangyuLiu/Set5/tree/dc763738f41206a7f195831e50f0cf16a4abd051
 [set14]: https://huggingface.co/datasets/ChangyuLiu/Set14/tree/8dda982e72f45629547286319c2d10c7fd393d53
