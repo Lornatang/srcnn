@@ -24,7 +24,7 @@ dependencies = [
     "numpy",
     "opencv-python",
     "PyYAML",
-    "torch==2.16.0",
+    "torch>=2.7",
 ]
 
 [project.urls]
@@ -40,12 +40,12 @@ data = ["datasets>=3", "huggingface-hub", "pyarrow"]
 train = ["srcnn-pytorch[data]", "tensorboard"]
 cpu = ["torch"]
 cu132 = ["torch"]
-dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8", "types-PyYAML"]
+dev = ["mypy", "pytest", "ruff>=0.15.18", "types-PyYAML"]
 
 [dependency-groups]
-lint = ["ruff==0.17.8"]
-test = ["pytest==9.2.0"]
-type-check = ["mypy==2.5.0", "types-PyYAML"]
+lint = ["ruff>=0.15.18"]
+test = ["pytest"]
+type-check = ["mypy", "types-PyYAML"]
 dev = [
     { include-group = "lint" },
     { include-group = "test" },
