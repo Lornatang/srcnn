@@ -17,3 +17,4 @@
 - Added Apache headers and Google-style docstrings to the test suite, removed the test-only ruff exemption, and typed SGD parameter groups so mypy passes.
 - Added `srcnn download` with a packaged SHA-256 manifest and automatic conversion of legacy T91 checkpoints to standalone `.pt` weights.
 - Reworked README structure to mirror the reference repository: quick start, model weights, datasets, evaluate, train and Python API.
+- Removed the redundant top-level scripts/ helper; manual legacy conversion uses convert_legacy_checkpoint in the package.

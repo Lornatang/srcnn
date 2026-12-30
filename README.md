@@ -5,7 +5,7 @@ The models follow the final 9-5-5 / 64-32 architecture from [Dong et al.][paper]
 The recipes use BT.601 luminance after bicubic pre-upsampling, T91 stride-14 sub-images and epoch-based training.
 
 [Pretrained models][weights] · [Datasets](#datasets) · [Experiment guide](docs/experiments.md) · [Development](CONTRIBUTING.md)
-· [Code organization](CONTRIBUTING.md#code-organization) · [Paper alignment](docs/paper-alignment.md)
+· [Code organization](CONTRIBUTING.md#code-organization)
 
 ## Quick start
 
@@ -53,13 +53,6 @@ converts it to a standalone `.pt` file and reuses verified local copies.
 
 Use `srcnn download all` to fetch every model into `results/pretrained_models/`.
 The models upscale the luminance channel after bicubic pre-upsampling and preserve input chroma.
-To convert a manually downloaded legacy `.pth.tar` checkpoint, use `scripts/convert_legacy_weights.py`.
-
-```shell
-python scripts/convert_legacy_weights.py \
-  --input results/pretrained_models/srcnn_x2-T91-7d6e0623.pth.tar \
-  --output results/pretrained_models/srcnn-x2.pt --scale 2
-```
 
 ## Datasets
 
@@ -69,7 +62,7 @@ image extraction step. Use a [local Parquet snapshot](docs/experiments.md#inputs
 
 | Source | Split | Use |
 | --- | --- | --- |
-| [ChangyuLiu/T91][t91] | `train` | 91 training originals; stride-14 extraction yields 22,092 sub-images |
+| [ChangyuLiu/T91][t91] | `train` | 91 training originals |
 | [ChangyuLiu/Set5][set5] | `test` | 5 stored bicubic pairs per scale |
 | [ChangyuLiu/Set14][set14] | `test` | 14 stored bicubic pairs per scale |
 | [ChangyuLiu/BSD200][bsd200] | `test` | 200 stored bicubic pairs per scale |
@@ -93,7 +86,6 @@ srcnn evaluate --config srcnn-x2 --datasets Set14 BSD200 --output results/evalua
 
 Each result includes the image count, PSNR and SSIM. The reported mean weights each benchmark equally.
 PSNR and SSIM are computed on the BT.601 Y channel after cropping `scale` pixels from each edge.
-Validation during training and standalone evaluation share Set5, Set14 and BSD200.
 
 ### Benchmark results
 
@@ -125,9 +117,7 @@ python -m pip install -e ".[train]"
 srcnn train --config srcnn-x2
 ```
 
-The bundled recipes use the paper-scale 36,232 epochs; lower `train.epochs` for a quick smoke run.
 CUDA training automatically uses mixed precision, channels-last tensors and cuDNN tuning.
-The paper does not use EMA, so the bundled recipes set `train.ema_decay: null`.
 Adjust the numeric [loader and batch settings](docs/experiments.md#training-performance) to fit your hardware.
 
 For two GPUs, launch one process per GPU. The default global batch of 16 gives each GPU eight patches.
@@ -143,7 +133,6 @@ srcnn download srcnn-x2
 srcnn train --config srcnn-x2 --initial-weights results/pretrained_models/srcnn-x2.pt
 ```
 
-You can also set `model.initial_weights` in a recipe to the downloaded path and run `srcnn train --config <recipe>`.
 Each epoch scores the live generator on Set5, Set14 and BSD200. The three dataset means have equal weight, and
 SRCNN selects the highest mean PSNR. Report these scores as validation results because they determine checkpoint selection.
 
@@ -194,8 +183,7 @@ print(scores["mean"]["psnr"])
 ```
 
 The default weight path is `results/pretrained_models/<recipe-name>.pt`. Pass `weights` to score a training export
-or `output="results/evaluation"` for one prediction directory per dataset. Validation during training and
-standalone evaluation share Set5, Set14 and BSD200.
+or `output="results/evaluation"` for one prediction directory per dataset.
 
 ### Training
 
@@ -213,7 +201,7 @@ if __name__ == "__main__":
 ```
 
 Pass `initial_weights` to override the starting generator, or `resume="results/train/<model>/<timestamp>/last.pt"` to continue an existing run.
-See the [experiment guide](docs/experiments.md) for run artifacts, resume rules, legacy conversion and TensorBoard.
+See the [experiment guide](docs/experiments.md) for run artifacts, resume rules and TensorBoard.
 
 ## Citation
 

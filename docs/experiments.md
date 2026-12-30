@@ -265,10 +265,18 @@ verifies its SHA-256 digest against `srcnn/SHA256SUMS`, converts it to a standal
 
 The original scripts trained a state_dict checkpoint whose architecture widths were
 fixed at 64 and 32. To convert a manually downloaded checkpoint before prediction or
-evaluation:
+evaluation, call the package helper:
 
-```shell
-python scripts/convert_legacy_weights.py --input legacy.pth.tar --output results/pretrained_models/srcnn-x2.pt --scale 2
+```python
+from pathlib import Path
+
+from srcnn.utils.checkpoint import convert_legacy_checkpoint
+
+convert_legacy_checkpoint(
+    Path("legacy.pth.tar"),
+    Path("results/pretrained_models/srcnn-x2.pt"),
+    scale=2,
+)
 ```
 
 The scale is not encoded in a legacy state_dict, so pass the scale used by the old
