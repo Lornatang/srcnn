@@ -119,7 +119,7 @@ class _ParquetDataset(Dataset):
 
 
 class TrainingDataset(_ParquetDataset):
-    """Sample repeatable training patches from the entire source split."""
+    """Yield paper-style stride sub-images or repeatable random crops."""
 
     columns = ("filename", "image")
 
@@ -136,13 +136,35 @@ class TrainingDataset(_ParquetDataset):
         super().__init__(data.train)
         if len(set(map(str.casefold, self.names))) != len(self.names):
             raise ValueError("Duplicate training image name")
-        if len(self.names) < data.batch_size:
-            raise ValueError("Training images must fill at least one global batch")
         self.patch_size = data.patch_size
+        self.patch_stride = data.patch_stride
         self.seed = config.train.seed
+        self.locations: list[tuple[int, int, int]] | None = None
+        if self.patch_stride is not None:
+            locations = []
+            for row in range(len(self.names)):
+                image = self._decode_image("image", row)
+                height, width = image.shape[:2]
+                for top in range(0, height - self.patch_size + 1, self.patch_stride):
+                    for left in range(0, width - self.patch_size + 1, self.patch_stride):
+                        locations.append((row, top, left))
+            if not locations:
+                raise ValueError("Training images must contain at least one patch of the configured size")
+            self.locations = locations
+            self.metadata = {**self.metadata, "source_rows": len(self.names), "rows": len(locations)}
+        if len(self) < data.batch_size:
+            raise ValueError("Training images must fill at least one global batch")
         self.epoch = torch.zeros((), dtype=torch.long)
         if data.workers:
             self.epoch.share_memory_()
+
+    def __len__(self) -> int:
+        """Return the number of training samples in one epoch.
+
+        Returns:
+            int: Number of stride sub-images, or source images for random-crop sampling.
+        """
+        return len(self.locations) if self.locations is not None else len(self.names)
 
     def __getitem__(self, index: int) -> dict:
         """Crop a target independently of worker scheduling and rank assignment.
@@ -153,6 +175,13 @@ class TrainingDataset(_ParquetDataset):
         Returns:
             dict: RGB uint8 target and filename for batched downsampling.
         """
+        if self.locations is not None:
+            row, top, left = self.locations[index]
+            image = self._decode_image("image", row)
+            patch = image[top : top + self.patch_size, left : left + self.patch_size]
+            source_name = Path(self.names[row])
+            name = f"{source_name.stem}_{top}_{left}{source_name.suffix}"
+            return {"gt": bgr_to_tensor(patch, normalize=False), "name": name}
         name = self.names[index]
         rng = random.Random(f"{self.seed}:{int(self.epoch)}:{name}")
         patch = random_crop(self._decode_image("image", index), self.patch_size, rng=rng)

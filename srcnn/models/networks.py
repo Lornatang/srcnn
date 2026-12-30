@@ -11,8 +11,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-import math
-
 import torch
 from torch import nn
 
@@ -22,12 +20,15 @@ from srcnn.config import validate_scale
 class SRCNN(nn.Module):
     """Map a pre-upsampled luminance image to a high-resolution luminance image.
 
-    The network keeps the input spatial size. Bicubic pre-upsampling and chroma
-    handling happen outside the network so pixel loss remains differentiable on
-    raw predictions.
+    The default 9-5-5 / 64-32 configuration follows the paper's final model used
+    for the state-of-the-art comparison. The network keeps the input spatial size
+    with same padding; training scores only the central region whose receptive
+    fields stay inside the sub-image, matching the paper's unpadded objective.
+    Bicubic pre-upsampling and chroma handling happen outside the network.
 
     Attributes:
         architecture (dict[str, int]): Scale and channel widths saved with the weights.
+        receptive_field_radius (int): Spatial radius of the 9-5-5 convolution stack.
     """
 
     def __init__(self, scale: int = 2, channels: int = 64, mapping_channels: int = 32) -> None:
@@ -46,6 +47,7 @@ class SRCNN(nn.Module):
         if type(channels) is not int or channels < 1 or type(mapping_channels) is not int or mapping_channels < 1:
             raise ValueError("Channel widths must be positive integers")
         self.architecture = dict(scale=scale, channels=channels, mapping_channels=mapping_channels)
+        self.receptive_field_radius = 8
         # Feature extraction layer.
         self.features = nn.Sequential(nn.Conv2d(1, channels, (9, 9), (1, 1), (4, 4)), nn.ReLU(True))
         # Non-linear mapping layer.
@@ -79,12 +81,9 @@ class SRCNN(nn.Module):
         return self.reconstruction(out)
 
     def _initialize_weights(self) -> None:
-        """Initialize features and mapping with the SRCNN rule and the output with 0.001 deviation."""
+        """Initialize all filter weights with the paper's Gaussian std 0.001 and zero biases."""
         for module in self.modules():
             if isinstance(module, nn.Conv2d):
-                nn.init.normal_(module.weight, 0.0, math.sqrt(2 / (module.out_channels * module.weight[0][0].numel())))
+                nn.init.normal_(module.weight, 0.0, 0.001)
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
-
-        nn.init.normal_(self.reconstruction.weight, 0.0, 0.001)
-        nn.init.zeros_(self.reconstruction.bias)

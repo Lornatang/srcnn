@@ -143,15 +143,17 @@ class DataConfig:
         batch_size (int): Global training batch size shared across all ranks.
         workers (int): Loader workers per rank. Zero loads samples in the main process.
         prefetch_factor (int): Number of training batches queued per worker.
-        validation_batch_size (int): Maximum number of equal-size benchmark pairs per rank and batch.
+        validation_batch_size (int): Maximum number of equal-size validation pairs per rank and batch.
+        patch_stride (int | None): Extract every stride-aligned sub-image when set; otherwise sample random crops.
     """
 
     train: DatasetSource
-    patch_size: int = 96
+    patch_size: int = 33
     batch_size: int = 16
     workers: int = 4
     prefetch_factor: int = 2
     validation_batch_size: int = 8
+    patch_stride: int | None = None
 
     def __post_init__(self) -> None:
         """Validate the training source, patch dimensions and loader settings."""
@@ -162,6 +164,8 @@ class DataConfig:
         _validate_int("workers", self.workers, minimum=0)
         _validate_int("prefetch_factor", self.prefetch_factor)
         _validate_int("validation_batch_size", self.validation_batch_size)
+        if self.patch_stride is not None:
+            _validate_int("patch_stride", self.patch_stride)
 
 
 @dataclass(frozen=True)
@@ -200,7 +204,7 @@ class OptimizerConfig:
     Attributes:
         lr (float): Learning rate for the feature extraction and mapping layers.
         momentum (float): Momentum used by SGD.
-        weight_decay (float): L2 penalty applied to all trainable weights.
+        weight_decay (float): Optional L2 penalty. The paper uses 0.
         nesterov (bool): Whether SGD uses Nesterov momentum.
         reconstruction_lr_scale (float): Multiplier applied to lr for the reconstruction layer.
         milestones (tuple[int, ...]): Epochs at which to multiply the learning rate by gamma.
@@ -209,7 +213,7 @@ class OptimizerConfig:
 
     lr: float = 1e-4
     momentum: float = 0.9
-    weight_decay: float = 1e-4
+    weight_decay: float = 0.0
     nesterov: bool = False
     reconstruction_lr_scale: float = 0.1
     milestones: tuple[int, ...] = ()
@@ -259,9 +263,9 @@ class EvaluationConfig:
     """Configure the shared benchmarks for validation and standalone evaluation.
 
     Attributes:
+        benchmarks (tuple[BenchmarkSource, ...]): Paired snapshots with equal weight in selection and evaluation.
         selection_metric (str): Maximize PSNR or SSIM when selecting the best generator.
         y_only (bool): Compute PSNR and SSIM on BT.601 luminance when true and RGB otherwise.
-        benchmarks (tuple[BenchmarkSource, ...]): Paired snapshots with equal weight in the selection metric.
     """
 
     benchmarks: tuple[BenchmarkSource, ...]
@@ -299,11 +303,6 @@ class Config:
     train: TrainingConfig = TrainingConfig()
     optimizer: OptimizerConfig = OptimizerConfig()
     loss: LossConfig = LossConfig()
-
-    def __post_init__(self) -> None:
-        """Check patch size and loss constraints shared across recipe sections."""
-        if self.data.patch_size % self.model.scale:
-            raise ValueError("patch_size must be divisible by scale")
 
     @property
     def name(self) -> str:

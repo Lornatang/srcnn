@@ -35,6 +35,24 @@ def test_initial_weights_require_matching_architecture(sample_config, tmp_path):
         Trainer(wrong, CPU)
 
 
+def test_training_loss_uses_central_valid_region(sample_config):
+    trainer = Trainer(sample_config, CPU)
+    lr = torch.rand(1, 3, 33, 33)
+    gt = torch.rand(1, 3, 33, 33)
+    with torch.no_grad():
+        lr_y, gt_y = trainer._prepare_luma(lr, gt)
+        prediction = trainer.generator(lr_y)
+        expected = nn.functional.mse_loss(prediction[..., 8:-8, 8:-8], gt_y[..., 8:-8, 8:-8])
+    losses = trainer.train_batch(lr, gt)
+    torch.testing.assert_close(losses["generator"], expected)
+
+
+def test_training_runs_with_paper_subimage_size_for_scale_two(sample_config, tmp_path):
+    cfg = replace(sample_config, data=replace(sample_config.data, patch_size=33))
+    run = train(cfg, device="cpu", output=tmp_path)
+    assert Path(run, "last.pt").is_file()
+
+
 def test_trainer_counts_only_successful_updates(sample_config, monkeypatch):
     trainer = Trainer(sample_config, CPU)
     monkeypatch.setattr(trainer.scaler, "step", lambda *args: None)
@@ -249,7 +267,7 @@ def test_predictor_rejects_invalid_settings(tmp_path):
 
 def test_small_model_overfits_one_pair(sample_config):
     torch.manual_seed(7)
-    cfg = replace(sample_config, optimizer=replace(sample_config.optimizer, lr=0.005))
+    cfg = replace(sample_config, optimizer=replace(sample_config.optimizer, lr=0.02))
     trainer = Trainer(cfg, CPU)
     lr = torch.rand(1, 3, 6, 6)
     gt = nn.functional.interpolate(lr, scale_factor=2, mode="bilinear")

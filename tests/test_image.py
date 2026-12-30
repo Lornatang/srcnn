@@ -7,6 +7,8 @@ import torch
 from srcnn.utils.image import (
     bgr_to_tensor,
     bicubic_downsample,
+    bicubic_preupsample,
+    bicubic_resize,
     bicubic_upsample,
     random_crop,
     replace_luma,
@@ -62,6 +64,24 @@ def test_bicubic_upsample_and_preupsample_shapes(scale):
     assert up.min() >= 0 and up.max() <= 1
     single = bicubic_upsample(lr[0], scale)
     torch.testing.assert_close(single, up[0])
+
+
+@pytest.mark.parametrize("size", [(33, 33), (33, 41)])
+@pytest.mark.parametrize("scale", [2, 3, 4])
+def test_bicubic_preupsample_supports_paper_subimage_sizes(size, scale):
+    image = torch.rand(2, 3, *size)
+    result = bicubic_preupsample(image, scale)
+    assert result.shape == image.shape
+    assert result.min() >= 0 and result.max() <= 1
+    torch.testing.assert_close(result[0], bicubic_preupsample(image[0], scale))
+    torch.testing.assert_close(result, bicubic_preupsample(image, scale))
+
+
+def test_bicubic_resize_rejects_invalid_size():
+    with pytest.raises(ValueError):
+        bicubic_resize(torch.rand(3, 8, 8), (0, 8))
+    with pytest.raises(ValueError):
+        bicubic_resize(torch.rand(8), (8, 8))
 
 
 @pytest.mark.parametrize("scale", [0, -1, 2.0, True])

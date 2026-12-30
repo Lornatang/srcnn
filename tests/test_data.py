@@ -7,7 +7,7 @@ import pytest
 import torch
 from conftest import encode_image, make_image_pair, write_shard
 
-from srcnn.config import BenchmarkSource, EvaluationConfig
+from srcnn.config import BenchmarkSource, DatasetSource, EvaluationConfig
 from srcnn.data.dataset import BenchmarkDataset, TrainingDataset, build_training_data
 
 
@@ -165,3 +165,31 @@ def test_training_batches_contain_uint8_crops(sample_config):
     batch = next(iter(train))
     assert batch["gt"].shape == (2, 3, 12, 12)
     assert batch["gt"].dtype == torch.uint8 and "lr" not in batch
+
+
+def test_stride_training_dataset_extracts_aligned_subimages(sample_config):
+    cfg = replace(sample_config, data=replace(sample_config.data, patch_stride=10))
+    dataset = TrainingDataset(cfg)
+    per_image = ((105 - 12) // 10 + 1) * ((129 - 12) // 10 + 1)
+    assert len(dataset) == per_image * 3 == 360
+    assert dataset.metadata["rows"] == 360 and dataset.metadata["source_rows"] == 3
+    first = dataset[0]
+    assert first["name"] == "0_0_0.png" and first["gt"].shape == (3, 12, 12)
+    shifted = dataset[12]
+    assert shifted["name"] == "0_10_0.png"
+    torch.testing.assert_close(dataset[0]["gt"], first["gt"])
+    dataset.epoch.fill_(1)
+    torch.testing.assert_close(dataset[0]["gt"], first["gt"])
+    with pytest.raises(ValueError, match="global batch"):
+        TrainingDataset(replace(cfg, data=replace(cfg.data, batch_size=400)))
+
+
+def test_stride_training_dataset_rejects_undersized_images(sample_config, tmp_path):
+    root = Path(tmp_path, "small")
+    write_shard(root, [{"filename": "small.png", "image": encode_image(np.zeros((20, 20, 3), np.uint8))}], "validation-00000-of-00001.parquet")
+    cfg = replace(
+        sample_config,
+        data=replace(sample_config.data, train=DatasetSource(str(root), "validation"), patch_size=33, patch_stride=14, batch_size=1),
+    )
+    with pytest.raises(ValueError, match="at least one patch"):
+        TrainingDataset(cfg)

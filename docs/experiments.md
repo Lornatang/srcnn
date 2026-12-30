@@ -10,24 +10,24 @@ Install .[train] for the full workflow or .[data] for PSNR and SSIM evaluation.
 Recipes pin numbered Parquet snapshots. Hugging Face handles downloading and the local
 Arrow cache. OpenCV decodes the embedded bytes for each requested sample.
 
-| Source | Split | Revision | Columns |
-| --- | --- | --- | --- |
-| ImageNet | validation | 2eeae33e131bf1db85641c447f20e2a5575480d1 | filename, image |
-| Set5 | test | dc763738f41206a7f195831e50f0cf16a4abd051 | filename, scale, degradation, lr, gt |
-| Set14 | test | 8dda982e72f45629547286319c2d10c7fd393d53 | filename, scale, degradation, lr, gt |
-| BSD100 | test | fd7f0f514e6ca10583505ecafc6af7e74d4d6af0 | filename, scale, degradation, lr, gt |
+| Source | Split | Revision | Columns | Role |
+| --- | --- | --- | --- | --- |
+| T91 | train | 210fc51fa382193caa765c33b88d318a8ff7389e | filename, image | Paper 91-image training set |
+| Set5 | test | dc763738f41206a7f195831e50f0cf16a4abd051 | filename, scale, degradation, lr, gt | Validation and test benchmark (5 pairs) |
+| Set14 | test | 8dda982e72f45629547286319c2d10c7fd393d53 | filename, scale, degradation, lr, gt | Validation and test benchmark (14 pairs) |
+| BSD200 | test | 035a3366db83e71b5e079e48aa00bdc30eb0b790 | filename, scale, degradation, lr, gt | Validation and test benchmark (200 pairs) |
 
 The reader expects image structs containing encoded bytes and plain filenames without
 directory components. Point dataset at the repository or a local snapshot root. The
 reader looks in its data/ subdirectory. The pinned snapshots have this layout:
 
 ```text
-ImageNet/data/validation-00000-of-00003.parquet
-ImageNet/data/validation-00001-of-00003.parquet
-ImageNet/data/validation-00002-of-00003.parquet
+T91/data/train-00000-of-00003.parquet
+T91/data/train-00001-of-00003.parquet
+T91/data/train-00002-of-00003.parquet
 Set5/data/test-00000-of-00001.parquet
 Set14/data/test-00000-of-00001.parquet
-BSD100/data/test-00000-of-00001.parquet
+BSD200/data/test-00000-of-00001.parquet
 ```
 
 The filename contains the split, a zero-based five-digit index and the total shard
@@ -36,8 +36,8 @@ as data/test.parquet are unsupported. An incomplete sequence or mismatched count
 before training.
 
 The reader validates required columns, unique filenames within each scale and the
-LR/GT dimensions. The supplied recipes require 5, 14 and 100 bicubic pairs for Set5,
-Set14 and BSD100. Stored 2x, 3x, 4x and 8x pairs are available; SRCNN recipes select
+LR/GT dimensions. Supplied recipes require 5, 14 and 200 bicubic pairs for Set5,
+Set14 and BSD200. Stored 2x, 3x, 4x and 8x pairs are available; SRCNN recipes select
 2x, 3x or 4x. For another benchmark, set degradation to the label in its rows and
 optionally provide a positive expected_count.
 
@@ -49,9 +49,10 @@ remove revision. Keep the split names from the Parquet filenames.
 ```yaml
 data:
   train:
-    dataset: /data/ImageNet
-    split: validation
-  patch_size: 96
+    dataset: /data/T91
+    split: train
+  patch_size: 33
+  patch_stride: 14
   batch_size: 16
   workers: 4
   prefetch_factor: 2
@@ -70,50 +71,85 @@ evaluation:
       degradation: bicubic
       expected_count: 5
       split: test
+    - dataset: /data/Set14
+      degradation: bicubic
+      expected_count: 14
+      split: test
+    - dataset: /data/BSD200
+      degradation: bicubic
+      expected_count: 200
+      split: test
 ```
 
 Once snapshots are cached, set HF_HUB_OFFLINE=1 to reuse them offline.
 
 ### Training and validation
 
-Each training crop is determined by the seed, epoch and filename. Crops preserve the
-original orientation. Short axes are extended by repeating edge pixels. OpenCV decodes
-BGR; the loader converts it to RGB before batching. Workers send uint8 targets.
+T91 contains 91 RGB originals. With `patch_size: 33` and `patch_stride: 14`, the
+loader indexes every stride-aligned 33x33 sub-image once and shuffles all 22,092
+windows each epoch. Each location is decoded on demand; the original orientation is
+preserved. OpenCV decodes BGR; the loader converts it to RGB before batching. Workers
+send uint8 targets.
 
-The training device converts each batch to float in [0, 1], applies antialiased
-bicubic downsampling with the configured scale, then upsamples the LR result back to
-the target size. Both sides are converted to BT.601 luminance. The network receives
-one luminance channel and predicts the high-resolution luminance patch. MSE is
-computed on the raw network output, before display clipping.
+When `patch_stride` is unset, training instead uses repeatable random 33x33 crops
+determined by the seed, epoch and filename, extending short axes by repeat padding.
 
-Validation and standalone evaluation use the same stored LR and GT pairs at the
-requested scale. Each epoch evaluates all configured benchmark pairs and averages
-scores per dataset before weighting datasets equally.
+The training device converts each batch to float in [0, 1], downsamples with
+antialiased bicubic filtering to `ceil(size / scale)`, then restores the exact original
+height and width with bicubic interpolation. This mirrors the original MATLAB
+training script and supports the paper's 33-pixel sub-images at every scale. Both
+sides are converted to BT.601 luminance. The network receives one luminance channel
+and predicts the high-resolution luminance sub-image.
+
+MSE is computed only on the central valid region: the 9-5-5 stack has a receptive-field
+radius of 8, so a 33x33 input scores the central 17x17 region. Same-padding layers make
+this central crop equal to the unpadded convolution result while keeping full-size
+inference available. The loss is evaluated on raw predictions before display clipping.
+
+Validation during training and standalone evaluation both use Set5, Set14 and BSD200.
+Each epoch evaluates all configured benchmark pairs, averages scores inside each
+benchmark and then weights the three benchmark means equally.
 
 ## Recipes
 
 | Section | Behavior |
 | --- | --- |
 | model | Set scale (2, 3 or 4), first-layer channels, second-layer channels and optional initial weights. |
-| data | Set the source, patch size, batch sizes, workers and prefetch factor. Patch size must be divisible by scale. |
-| train | Set epochs, seed, logging interval, EMA decay and buffer policy. |
-| optimizer | SGD uses lr, momentum, weight_decay, nesterov, reconstruction_lr_scale, milestones and gamma. |
-| loss | Set the pixel MSE weight. |
-| evaluation | selection_metric selects best.pt; benchmarks lists validation datasets; y_only sets luminance evaluation. |
+| data | Set the T91 source, 33-pixel sub-image size, stride, batch sizes, workers and prefetch factor. |
+| train | Set epochs, seed, logging interval, optional EMA decay and buffer policy. |
+| optimizer | SGD uses lr, momentum, weight_decay (0 in the paper), nesterov, reconstruction_lr_scale, milestones and gamma. |
+| loss | Set the pixel MSE weight on the central valid region. |
+| evaluation | selection_metric selects best.pt; benchmarks lists the shared validation/evaluation datasets; y_only sets luminance evaluation. |
 
-The bundled recipes use 100 epochs as a runnable baseline on the pinned ImageNet
-split. Increase train.epochs for a longer run. Each epoch has floor(4891 / batch_size)
-training batches with the default batch size of 16.
+### Epoch budget
+
+The paper reports 8e8 sub-image backpropagations. In PyTorch, one epoch processes
+`(22,092 // 16) * 16 = 22,080` samples and `22,092 // 16 = 1,380` full batches with
+`batch_size: 16` and `drop_last=True`. The recipes therefore set:
+
+```text
+ceil(8e8 / 22,080) = 36,232 epochs
+```
+
+The paper reports 24,800 sub-images for its T91 version; the pinned T91 snapshot yields
+22,092 stride-14 windows, so epochs are derived from the actual PyTorch loader length.
+The paper does not state a mini-batch size; the original Caffe solver used batch 128
+and 15,000,000 iterations. The recipes keep batch 16 as the PyTorch project convention
+and account for it in the epoch conversion above.
 
 The reconstruction layer receives one tenth of the main learning rate, matching the
-original paper's 1e-4 / 1e-5 split. Optional optimizer.milestones and gamma apply
-MultiStepLR decay at epoch boundaries; the bundled recipes leave milestones empty
-for a constant learning rate. At a milestone, both parameter groups decay together.
+paper's 1e-4 / 1e-5 split. Weight decay is 0 and all filters initialize from
+N(0, 0.001) with zero biases. Optional optimizer.milestones and gamma apply MultiStepLR
+decay at epoch boundaries; bundled recipes leave milestones empty for a constant
+learning rate. At a milestone, both parameter groups decay together. Compare the full
+[paper-alignment notes](paper-alignment.md) before reproducing paper numbers.
 
 ### Training performance
 
 | Field | Default | Meaning |
 | --- | ---: | --- |
+| data.patch_size | 33 | Side length of each training sub-image |
+| data.patch_stride | 14 | Stride for deterministic T91 sub-image extraction |
 | data.batch_size | 16 | Total number of patches per step across all processes |
 | data.workers | 4 | Persistent loader processes per rank. Zero loads data in the training process |
 | data.prefetch_factor | 2 | Batches queued by each worker when workers are active |
@@ -138,14 +174,16 @@ logs and model files. Make the same inputs and resume path visible to every rank
 
 ### Checkpoint selection
 
-At the end of each epoch, every benchmark contributes equally to the mean PSNR and
-SSIM. SRCNN selects best.pt by the configured selection_metric (PSNR by default) and
-also tracks best_psnr.pt and best_ssim.pt independently. Use separate data for an
-independent test of the selected checkpoint.
+At the end of each epoch, Set5, Set14 and BSD200 each contribute equally to the mean
+PSNR and SSIM. SRCNN selects best.pt by the configured selection_metric (PSNR by
+default) and tracks best_psnr.pt and best_ssim.pt independently. Because validation
+and evaluation share the same benchmark list, use separate data or a new benchmark
+when an independent test score is needed.
 
-Use train.ema_decay: null to disable EMA. With EMA active, validation and generator
-exports use averaged parameters. Set train.ema_buffers to true to include buffers
-when a model defines them.
+The paper does not use EMA, so the bundled recipes set train.ema_decay: null and
+validate/export live weights. EMA from the srgan-style engine remains optional: set a
+decay such as 0.999 to validate and export averaged parameters; train.ema_buffers
+controls whether buffers are averaged when a model defines them.
 
 ## Artifacts
 
@@ -159,8 +197,8 @@ Each fresh run creates results/train/<recipe-name>/<timestamp>/.
 | metrics.csv, tensorboard/ | Epoch scores, optimizer update counts in CSV and training losses in TensorBoard |
 | best.pt | Generator selected by the configured metric |
 | best_psnr.pt, best_ssim.pt | Best generator for each measured metric |
-| generator.pt | Final EMA or live generator, including its architecture |
-| last.pt | Full state for the next epoch, including optimizer, scaler, EMA and random streams |
+| generator.pt | Final generator (live, or EMA when enabled), including its architecture |
+| last.pt | Full state for the next epoch, including optimizer, scaler, optional EMA and random streams |
 
 step counts processed batches. generator_updates counts successful optimizer steps,
 which may differ when AMP skips an update. Standalone exports contain the network
@@ -185,7 +223,7 @@ srcnn evaluate --config srcnn-x2 --weights results/train/srcnn-x2/RUN/best.pt
 
 The checkpoint takes priority over model.initial_weights. Keep the device type and
 process count the same. You may change the target epoch, logging interval, worker
-count, prefetch factor and validation batch size. The crop sequence is independent
+count, prefetch factor and validation batch size. The sub-image order is independent
 of worker scheduling. Resume checks the training source, validation benchmarks,
 shard hashes and training settings.
 

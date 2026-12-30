@@ -49,9 +49,9 @@ Limit each line to 150 characters. Add behavioral tests alongside changes.
 | File | Focus |
 | --- | --- |
 | test_config.py | Recipe loading, validation and round trips |
-| test_models.py | SRCNN shapes, kernels, initialization and gradients |
-| test_image.py | Crops, bicubic resampling and YCbCr conversion |
+| test_models.py | SRCNN 9-5-5/64-32 kernels, paper initialization and gradients |
+| test_image.py | Crops, bicubic pre-upsampling (including 33-pixel sub-images) and YCbCr conversion |
 | test_metrics.py | PSNR and SSIM formulas |
-| test_data.py | Parquet schemas, benchmarks, crop determinism and rank partition |
+| test_data.py | Parquet schemas, stride-14 sub-image indexing, crop determinism and rank partition |
 | test_checkpoint.py | Portable weights, async snapshots, resume checks and legacy conversion |
-| test_engine.py | Training, recovery, evaluation, prediction, tiling and CLI |
+| test_engine.py | Training, central-region loss, recovery, evaluation, prediction, tiling and CLI |

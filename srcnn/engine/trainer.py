@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
+import math
 import random
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -36,7 +37,7 @@ from srcnn.data.dataset import TrainingDataset, build_training_data
 from srcnn.metrics.quality import EvaluationResult
 from srcnn.models.networks import SRCNN
 from srcnn.utils.checkpoint import TrainingProgress, TrainingRecords, load_checkpoint, load_weights, save_checkpoint, save_weights
-from srcnn.utils.image import bicubic_downsample, bicubic_upsample, rgb_to_y
+from srcnn.utils.image import bicubic_preupsample, bicubic_resize, bicubic_upsample, rgb_to_y
 
 from .evaluator import evaluate_batches
 from .runtime import TrainingContext, build_epoch_record, log_epoch_metrics, save_run_metadata, training_context
@@ -185,6 +186,8 @@ class Trainer:
 
         Args:
             lr (torch.Tensor): Low-resolution RGB or luminance batch in NCHW layout.
+                Inputs may already be pre-upsampled to the target size or have
+                ceil(target / scale) spatial dimensions.
             gt (torch.Tensor): High-resolution RGB or luminance target batch.
 
         Returns:
@@ -198,6 +201,8 @@ class Trainer:
         scale = self.config.model.scale
         if lr.shape[-2:] == gt.shape[-2:]:
             upsampled = lr.float()
+        elif (math.ceil(gt.shape[-2] / scale), math.ceil(gt.shape[-1] / scale)) == tuple(lr.shape[-2:]):
+            upsampled = bicubic_resize(lr.float(), (gt.shape[-2], gt.shape[-1]))
         elif lr.shape[-2] * scale == gt.shape[-2] and lr.shape[-1] * scale == gt.shape[-1]:
             upsampled = bicubic_upsample(lr.float(), scale)
         else:
@@ -226,7 +231,7 @@ class Trainer:
         return {name: value.detach() for name, value in losses.items()}
 
     def _train_generator(self, lr: torch.Tensor, gt: torch.Tensor) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        """Optimize the generator with pixel MSE on raw luminance predictions.
+        """Optimize the generator with MSE on the central valid luminance region.
 
         Args:
             lr: Low-resolution RGB or luminance input batch.
@@ -236,9 +241,17 @@ class Trainer:
             Generated luminance and scalar loss terms.
         """
         lr_y, gt_y = self._prepare_luma(lr, gt)
+        radius = self.generator.receptive_field_radius
+        if lr_y.shape[-2] > 2 * radius and lr_y.shape[-1] > 2 * radius:
+            target_y = gt_y[..., radius:-radius, radius:-radius]
+        else:
+            # Tiny test patches cannot produce an unpadded response; keep the loss defined.
+            target_y = gt_y
         with torch.autocast(self.device.type, enabled=self.use_cuda):
             sr = self.generator_forward(lr_y)
-            loss = self.config.loss.pixel * F.mse_loss(sr, gt_y)
+            if target_y.shape[-2:] != sr.shape[-2:]:
+                sr = sr[..., radius:-radius, radius:-radius]
+            loss = self.config.loss.pixel * F.mse_loss(sr, target_y)
             losses = {"pixel": loss, "generator": loss}
         self._optimize(loss, self.generator_optimizer)
         return sr, losses
@@ -292,7 +305,7 @@ class Trainer:
             torch.backends.cudnn.benchmark = True
         for index, batch in enumerate(training):
             gt = batch["gt"].to(self.device, non_blocking=True).float().div_(255)
-            lr = bicubic_downsample(gt, self.config.model.scale)
+            lr = bicubic_preupsample(gt, self.config.model.scale)
             losses = self.train_batch(lr, gt)
             if self.progress.step == 1 or self.progress.step % training_config.log_interval == 0:
                 values = torch.stack(list(losses.values()))

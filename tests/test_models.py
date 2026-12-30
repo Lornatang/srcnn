@@ -45,6 +45,16 @@ def test_srcnn_preserves_gradients_outside_display_range():
     assert model.reconstruction.bias.grad[0] > 0
 
 
+def test_srcnn_initialization_matches_paper():
+    torch.manual_seed(0)
+    model = SRCNN()
+    assert model.receptive_field_radius == 8
+    for layer in (model.features[0], model.map[0], model.reconstruction):
+        assert layer.weight.mean().item() == pytest.approx(0.0, abs=0.0002)
+        assert layer.weight.std().item() == pytest.approx(0.001, abs=0.00005)
+        assert torch.count_nonzero(layer.bias) == 0
+
+
 def test_srcnn_convolution_kernels_match_paper():
     model = SRCNN()
     assert tuple(model.features[0].weight.shape) == (64, 1, 9, 9)

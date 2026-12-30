@@ -6,26 +6,27 @@ model:
 
 data:
   train:
-    dataset: ChangyuLiu/ImageNet
-    split: validation
-    revision: 2eeae33e131bf1db85641c447f20e2a5575480d1
-  patch_size: 96
+    dataset: ChangyuLiu/T91
+    split: train
+    revision: 210fc51fa382193caa765c33b88d318a8ff7389e
+  patch_size: 33
   batch_size: 16
   workers: 4
   prefetch_factor: 2
   validation_batch_size: 8
+  patch_stride: 14
 
 train:
-  epochs: 100
+  epochs: 36232
   seed: 0
-  ema_decay: 0.999
+  ema_decay: null
   ema_buffers: false
   log_interval: 100
 
 optimizer:
   lr: 0.0001
   momentum: 0.9
-  weight_decay: 0.0001
+  weight_decay: 0.0
   nesterov: false
   reconstruction_lr_scale: 0.1
   milestones: []
@@ -48,8 +49,8 @@ evaluation:
     expected_count: 14
     split: test
     revision: 8dda982e72f45629547286319c2d10c7fd393d53
-  - dataset: ChangyuLiu/BSD100
+  - dataset: ChangyuLiu/BSD200
     degradation: bicubic
-    expected_count: 100
+    expected_count: 200
     split: test
-    revision: fd7f0f514e6ca10583505ecafc6af7e74d4d6af0
+    revision: 035a3366db83e71b5e079e48aa00bdc30eb0b790

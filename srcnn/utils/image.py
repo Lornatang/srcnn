@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
+import math
 import random
 from functools import lru_cache
 from pathlib import Path
@@ -158,8 +159,32 @@ def bicubic_downsample(image: torch.Tensor, scale: int) -> torch.Tensor:
     return image.clamp_(0, 1)
 
 
-def bicubic_upsample(image: torch.Tensor, scale: int) -> torch.Tensor:
+def bicubic_resize(image: torch.Tensor, size: tuple[int, int], *, antialias: bool = False) -> torch.Tensor:
     """Resize a normalized CHW image or NCHW batch with bicubic interpolation.
+
+    Args:
+        image (torch.Tensor): Normalized image tensor.
+        size (tuple[int, int]): Target spatial size as (height, width).
+        antialias (bool, optional): Apply antialiasing during downsampling. Defaults to False.
+
+    Returns:
+        torch.Tensor: Resized image clipped to [0, 1].
+
+    Raises:
+        ValueError: If the target size is not two positive integers.
+    """
+    if len(size) != 2 or any(type(side) is not int or side < 1 for side in size):
+        raise ValueError("size must contain two positive integers")
+    single = image.ndim == 3
+    tensor = image.unsqueeze(0) if single else image
+    if tensor.ndim != 4:
+        raise ValueError("Expected a CHW image or NCHW batch")
+    result = F.interpolate(tensor, size=size, mode="bicubic", align_corners=False, antialias=antialias).clamp_(0, 1)
+    return result.squeeze(0) if single else result
+
+
+def bicubic_upsample(image: torch.Tensor, scale: int) -> torch.Tensor:
+    """Resize a normalized CHW image or NCHW batch by an integer factor.
 
     Args:
         image (torch.Tensor): Normalized image tensor.
@@ -174,10 +199,35 @@ def bicubic_upsample(image: torch.Tensor, scale: int) -> torch.Tensor:
     _validate_resize_scale(scale)
     if scale == 1:
         return image.clamp(0, 1)
-    single = image.ndim == 3
-    tensor = image.unsqueeze(0) if single else image
-    result = F.interpolate(tensor, scale_factor=scale, mode="bicubic", align_corners=False).clamp_(0, 1)
-    return result.squeeze(0) if single else result
+    height, width = image.shape[-2:]
+    return bicubic_resize(image, (height * scale, width * scale))
+
+
+def bicubic_preupsample(image: torch.Tensor, scale: int) -> torch.Tensor:
+    """Synthesize a pre-upsampled input at the original target size.
+
+    Downsampling uses ceil(target / scale), matching MATLAB imresize and the
+    original SRCNN training scripts, then bicubic interpolation restores the
+    exact target height and width. This also supports 33-pixel sub-images at
+    even scales.
+
+    Args:
+        image (torch.Tensor): Normalized CHW image or NCHW batch.
+        scale (int): Positive integer downsampling factor.
+
+    Returns:
+        torch.Tensor: Pre-upsampled image with the input spatial size, clipped to [0, 1].
+
+    Raises:
+        ValueError: If the factor is not a positive integer.
+    """
+    _validate_resize_scale(scale)
+    if scale == 1:
+        return image.clamp(0, 1)
+    height, width = image.shape[-2:]
+    low_size = (math.ceil(height / scale), math.ceil(width / scale))
+    low = bicubic_resize(image, low_size, antialias=True)
+    return bicubic_resize(low, (height, width))
 
 
 def rgb_to_y(image: torch.Tensor) -> torch.Tensor:
