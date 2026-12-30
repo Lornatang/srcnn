@@ -1,203 +1,164 @@
 # SRCNN
 
-Train and upscale images with SRCNN at 2×, 3× or 4× in PyTorch.
-The models follow the final 9-5-5 / 64-32 architecture from [Dong et al.][paper].
-The recipes use BT.601 luminance after bicubic pre-upsampling, T91 stride-14 sub-images and epoch-based training.
+Upscale images by 2×, 3× or 4× with SRCNN in PyTorch. The 9-5-5 network from [Dong et al.][paper] uses
+64 and 32 feature channels. After bicubic upsampling, it reconstructs BT.601 luminance and retains
+the upsampled chroma.
 
-[Model weights][weights] · [Datasets](#datasets) · [Experiment guide](docs/experiments.md) · [Development](CONTRIBUTING.md)
-· [Code organization](CONTRIBUTING.md#code-organization)
+[Model weights](#model-weights) · [Datasets](#datasets) · [Benchmarks](#benchmark-results) ·
+[Experiments](docs/experiments.md) · [Development](CONTRIBUTING.md)
 
 ## Quick start
 
-We recommend **Python 3.13**. The project supports Python 3.12 and 3.13 only.
-The project pins PyTorch 2.16.0. See [development](CONTRIBUTING.md) for installation instructions.
-If you already have a checkout, start at the installation step in the project root.
-The installation includes the `srcnn` command. You can also use `python -m srcnn`.
+Use Python 3.13 (recommended) or 3.12.
+Prediction requires a [standalone generator](#model-weights) for the desired scale.
+If you don't have weights, follow the [training steps](#train) after installation.
 
-```shell
+```bash
 git clone https://github.com/Lornatang/srcnn.git
 cd srcnn
-python -m pip install -e ".[train]"
-srcnn train --config srcnn-x2
-srcnn predict --weights results/train/srcnn-x2/RUN/best.pt --input assets/butterfly_lr.png --output results/butterfly-x2.png
+python -m pip install -e .
 ```
 
-| Input | SRCNN 2× |
-| :---: | :---: |
-| <img src="assets/butterfly_lr.png" width="180" alt="Low-resolution butterfly"> | <img src="assets/butterfly_sr.png" width="180" alt="Super-resolved butterfly"> |
+Put the 2× weights at `results/pretrained_models/srcnn-x2.pt` or point `--weights` to your file.
 
-Prediction selects CUDA when available. Use `--device cpu` for the CPU or `--device cuda:1` to select a GPU.
-Prediction uses FP16 on CUDA and FP32 on CPU. Benchmark evaluation stays in FP32.
-A folder processes one image at a time by default.
-Use `--batch-size` to batch matching sizes, or `--tile-size` to process a large image in smaller regions.
-
-```shell
-srcnn predict --weights results/train/srcnn-x4/RUN/best.pt --input images --output results/upscaled --batch-size 2
-srcnn predict --weights results/train/srcnn-x2/RUN/best.pt --input large.png --output results/large-x2.png --tile-size 128
+```bash
+srcnn predict --weights results/pretrained_models/srcnn-x2.pt \
+  --input assets/butterfly_lr.png --output results/butterfly-x2.png
 ```
 
-Tiles include context on each edge. The automatic margin is 8 input pixels for the published generators.
-A smaller `--tile-overlap` saves memory but may introduce seams. The final image must still fit in host memory.
+<table>
+<tr><th>Input</th><th>SRCNN 2×</th></tr>
+<tr>
+<td><img src="assets/butterfly_lr.png" width="180" alt="Low-resolution butterfly"></td>
+<td><img src="assets/butterfly_sr.png" width="180" alt="Butterfly upscaled by SRCNN at 2×"></td>
+</tr>
+</table>
+
+SRCNN reads the scale from the weights. For large images, `--tile-size 128` adds 8 input pixels of context per side.
+
+Prediction uses FP16 on CUDA and FP32 on CPU. Select a device with `--device cpu` or `--device cuda:1`.
+Use `--batch-size` to process same-sized images in a folder together.
 
 ## Model weights
 
-Training exports standalone `.pt` files containing the architecture and parameters.
-Use `best.pt` for the selected checkpoint or `generator.pt` for the final network
-(live weights, or EMA when enabled).
+Use a separate generator for each scale. The paths below are local defaults for evaluation.
+For 3× or 4× prediction, pass the corresponding file to `--weights`.
 
-| Model | 2× | 3× | 4× |
-| --- | --- | --- | --- |
-| SRCNN | `srcnn-x2` | `srcnn-x3` | `srcnn-x4` |
+| Scale | Recipe | Weight file |
+| --- | --- | --- |
+| 2× | `srcnn-x2` | `results/pretrained_models/srcnn-x2.pt` |
+| 3× | `srcnn-x3` | `results/pretrained_models/srcnn-x3.pt` |
+| 4× | `srcnn-x4` | `results/pretrained_models/srcnn-x4.pt` |
 
-Place standalone generators under `results/pretrained_models/` to use the default
-evaluation and prediction paths, or pass `--weights` explicitly.
-The models upscale the luminance channel after bicubic pre-upsampling and preserve input chroma.
+The [loader](srcnn/utils/checkpoint.py) expects a PyTorch dictionary with `kind="generator"`,
+`architecture` (`scale`, `channels` and `mapping_channels`) and `parameters` (the model state dictionary).
+Training exports `best.pt` and `generator.pt` in this format.
 
 ## Datasets
 
-Training and evaluation read embedded images from Hugging Face Parquet snapshots. The recipes pin each revision
-and split. The first run downloads the required shards and builds a memory-mapped Arrow cache. There is no
-image extraction step. Use a [local Parquet snapshot](docs/experiments.md#inputs) to supply your own data.
+The first training or evaluation run downloads the required Hugging Face Parquet shards.
+You can also use [local snapshots](docs/experiments.md#local-snapshots).
 
-| Source | Split | Use |
+| Dataset | Split | Use |
 | --- | --- | --- |
-| [ChangyuLiu/T91][t91] | `train` | 91 training originals |
-| [ChangyuLiu/Set5][set5] | `test` | 5 stored bicubic pairs per scale |
-| [ChangyuLiu/Set14][set14] | `test` | 14 stored bicubic pairs per scale |
-| [ChangyuLiu/BSD200][bsd200] | `test` | 200 stored bicubic pairs per scale |
-
-Training uses all T91 originals and validates on Set5, Set14 and BSD200 after each epoch.
-The standalone evaluation command loads only the selected benchmarks.
-The reader resolves numbered shards inside each snapshot's `data/` directory. The benchmark
-repositories each contain `data/test-00000-of-00001.parquet`. Use the repository ID or the local snapshot root as `dataset`.
+| [ChangyuLiu/T91](https://huggingface.co/datasets/ChangyuLiu/T91) | `train` | 91 training images |
+| [ChangyuLiu/Set5](https://huggingface.co/datasets/ChangyuLiu/Set5) | `test` | 5 stored bicubic pairs per scale |
+| [ChangyuLiu/Set14](https://huggingface.co/datasets/ChangyuLiu/Set14) | `test` | 14 stored bicubic pairs per scale |
+| [ChangyuLiu/BSD200](https://huggingface.co/datasets/ChangyuLiu/BSD200) | `test` | 200 stored bicubic pairs per scale |
 
 ## Evaluate
 
-Use a built-in recipe name such as `srcnn-x2` or pass the path to a custom YAML file.
-All three [recipes](srcnn/configs/) ship with the Python package. The CLI and Python API use the same loader.
+Pass a [recipe name](srcnn/configs/) or a YAML path to `--config`. Use `--datasets` to select benchmarks
+and `--output` to save predictions by dataset.
 
-```shell
+```bash
 python -m pip install -e ".[data]"
-srcnn evaluate --config srcnn-x2 --weights results/train/srcnn-x2/RUN/best.pt
-srcnn evaluate --config srcnn-x2 --weights results/pretrained_models/srcnn-x2.pt --datasets Set14 BSD200 --output results/evaluation
+srcnn evaluate --config srcnn-x2
+srcnn evaluate --config srcnn-x2 --datasets Set14 BSD200 --output results/evaluation
 ```
 
-Each result includes the image count, PSNR and SSIM. The reported mean weights each benchmark equally.
-PSNR and SSIM are computed on the BT.601 Y channel after cropping `scale` pixels from each edge.
+Match the recipe to the generator scale. Use `--weights` to override the default file.
+The evaluator uses FP32 and crops `scale` pixels from each edge before scoring BT.601 luminance.
+The overall mean gives each benchmark equal weight.
 
 ### Benchmark results
 
-The table lists reported paper results for the final 9-5-5 / 64-32 ImageNet-trained model (Tables II-IV).
-At 2×, 3× and 4×, 2, 3 and 4 pixels are cropped from each edge before computing PSNR and SSIM on the Y channel.
+**Paper results.** [Dong et al., Tables 2–4][paper-tables] report these scores for the 9-5-5 model
+trained on ImageNet. The bundled recipes use T91. Evaluate your own checkpoint to measure its performance.
 
-| Model | Scale | Set5 PSNR (dB) | Set5 SSIM | Set14 PSNR (dB) | Set14 SSIM | BSD200 PSNR (dB) | BSD200 SSIM |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| SRCNN | 2× | 36.66 | 0.9542 | 32.45 | 0.9067 | 30.29 | 0.8977 |
-| SRCNN | 3× | 32.75 | 0.9090 | 29.30 | 0.8215 | 27.18 | 0.7971 |
-| SRCNN | 4× | 30.49 | 0.8628 | 27.50 | 0.7513 | 25.60 | 0.7184 |
+Each cell shows **PSNR (dB) / SSIM**. Higher is better for both metrics.
+See the [evaluation protocol](docs/experiments.md#evaluation-protocol) for details.
 
-See the [evaluation protocol](docs/experiments.md#evaluation-protocol) for metric definitions and reproduction steps.
+| Model | Scale | Set5 | Set14 | BSD200 |
+| --- | ---: | ---: | ---: | ---: |
+| SRCNN | 2× | 36.66 / 0.9542 | 32.45 / 0.9067 | 30.29 / 0.8977 |
+| SRCNN | 3× | 32.75 / 0.9090 | 29.30 / 0.8215 | 27.18 / 0.7971 |
+| SRCNN | 4× | 30.49 / 0.8628 | 27.50 / 0.7513 | 25.60 / 0.7184 |
 
 ## Train
 
-Each batch contains 16 stride-14 33 × 33 RGB sub-images from T91 (22,092 per epoch). The training device generates
-pre-upsampled inputs with antialiased bicubic filtering and scores the central 17 × 17 luminance region.
-The recipes use SGD with momentum 0.9 and fixed learning rates. Each epoch runs 1,380 full batches; the epoch count
-rounds the [paper's 8e8 sub-image budget](docs/experiments.md#epoch-budget) up to full epochs on the pinned T91 snapshot.
+The 2×, 3× and 4× recipes train on 33 × 33 patches from T91 with stride 14 and a batch size of 16.
+They minimize MSE on the central 17 × 17 luminance patch using SGD with momentum 0.9.
+The [36,232-epoch schedule](docs/experiments.md#epoch-budget) uses a learning rate of 1e-4 for the first
+two layers and 1e-5 for the reconstruction layer.
 
-| Model | Epochs | Learning rate | Objective |
-| --- | ---: | --- | --- |
-| SRCNN | 36,232 | 1e-4 for first two layers, 1e-5 for reconstruction | Central-region pixel MSE |
-
-```shell
+```bash
 python -m pip install -e ".[train]"
 srcnn train --config srcnn-x2
 ```
 
-CUDA training automatically uses mixed precision, channels-last tensors and cuDNN tuning.
-Adjust the numeric [loader and batch settings](docs/experiments.md#training-performance) to fit your hardware.
+Use `srcnn-x3` or `srcnn-x4` to train at another scale. To fine-tune, supply a matching generator
+with `--initial-weights`. The CLI prints the run directory when training finishes.
 
-For two GPUs, launch one process per GPU. The default global batch of 16 gives each GPU eight patches.
+Each epoch validates the live generator on all three benchmarks. The highest mean PSNR selects `best.pt`.
+Pass that file to `--weights` for prediction or evaluation.
 
-```shell
+### Distributed training
+
+Launch one process per GPU. With the default batch size of 16, two GPUs process eight patches each.
+
+```bash
 torchrun --standalone --nproc-per-node=2 --module srcnn train --config srcnn-x2 --device cuda
 ```
 
-To fine-tune from an existing standalone generator, pass `--initial-weights`.
+### Resume training
 
-```shell
-srcnn train --config srcnn-x2 --initial-weights results/pretrained_models/srcnn-x2.pt
-```
-
-Each epoch scores the live generator on Set5, Set14 and BSD200. The three dataset means have equal weight, and
-SRCNN selects the highest mean PSNR. Report these scores as validation results because they determine checkpoint selection.
-
-Use `best.pt` for the selected generator, `generator.pt` for the final generator (or EMA when enabled) and
-[`last.pt` for resuming training](docs/experiments.md#resume).
+Each run saves its files in `results/train/<recipe>/<timestamp>/`.
+The final `generator.pt` contains the live weights by default, or the moving average if enabled.
+To [resume](docs/experiments.md#resume) from the last completed epoch, pass the run's `config.yaml` to
+`--config` and `last.pt` to `--resume`. Keep the same device type and process count.
 
 ## Python API
 
-Public classes and helpers are available from the top-level `srcnn` package.
-
 ### Prediction
 
-`Predictor` loads a standalone generator once and reuses it for files, folders and arrays.
-
 ```python
-import cv2
 from srcnn import Predictor
 
-predictor = Predictor("results/pretrained_models/srcnn-x2.pt", device="auto")
+predictor = Predictor("results/pretrained_models/srcnn-x2.pt")
 predictor.predict("assets/butterfly_lr.png", "results/butterfly-x2.png")
-predictor.predict("images", "results/upscaled")
-
-image = cv2.imread("assets/butterfly_lr.png")
-result = predictor(image)
 ```
 
-- `weights` is a standalone generator file exported by `train` or supplied separately.
-- `device` accepts `"auto"`, `"cpu"`, or a CUDA device such as `"cuda:0"`.
-- `predict()` accepts a file or directory. A directory writes one output image per input file.
-- `batch_size`, `tile_size` and `tile_overlap` accept the same settings as the corresponding CLI options.
-- `predictor(image)` accepts and returns OpenCV-style NumPy arrays (`uint8`, HWC, BGR).
+Pass a file or directory to `predictor.predict()`. For OpenCV arrays, `predictor(image)` accepts and
+returns a `uint8` NumPy array in HWC layout with BGR channels.
 
 ### Evaluation
-
-`evaluate()` scores a generator on the configured benchmarks.
 
 ```python
 from srcnn import evaluate
 
-scores = evaluate(
-    "srcnn-x2",
-    datasets=["Set5", "Set14"],
-    device="auto",
-)
-print(scores["datasets"]["Set5"]["psnr"])
-print(scores["datasets"]["Set5"]["ssim"])
+scores = evaluate("srcnn-x2", datasets=["Set5", "Set14"])
 print(scores["mean"]["psnr"])
 ```
 
-The default weight path is `results/pretrained_models/<recipe-name>.pt`. Pass `weights` to score a training export
-or `output="results/evaluation"` for one prediction directory per dataset.
-
 ### Training
 
-`train()` accepts a recipe path or a `Config` object and returns the run directory.
-
 ```python
-from dataclasses import replace
-
-from srcnn import load_config, train
+from srcnn import train
 
 if __name__ == "__main__":
-    base = load_config("srcnn-x2")
-    config = replace(base, train=replace(base.train, epochs=5), data=replace(base.data, batch_size=8))
-    run_dir = train(config, device="auto", output="results/train")
+    run_dir = train("srcnn-x2")
 ```
-
-Pass `initial_weights` to override the starting generator, or `resume="results/train/<model>/<timestamp>/last.pt"` to continue an existing run.
-See the [experiment guide](docs/experiments.md) for run artifacts, resume rules and TensorBoard.
 
 ## Citation
 
@@ -215,8 +176,4 @@ See the [experiment guide](docs/experiments.md) for run artifacts, resume rules 
 The project is distributed under the [Apache License 2.0](LICENSE).
 
 [paper]: https://arxiv.org/abs/1501.00092
-[weights]: #model-weights
-[t91]: https://huggingface.co/datasets/ChangyuLiu/T91/tree/210fc51fa382193caa765c33b88d318a8ff7389e
-[set5]: https://huggingface.co/datasets/ChangyuLiu/Set5/tree/dc763738f41206a7f195831e50f0cf16a4abd051
-[set14]: https://huggingface.co/datasets/ChangyuLiu/Set14/tree/8dda982e72f45629547286319c2d10c7fd393d53
-[bsd200]: https://huggingface.co/datasets/ChangyuLiu/BSD200/tree/035a3366db83e71b5e079e48aa00bdc30eb0b790
+[paper-tables]: https://arxiv.org/pdf/1501.00092#page=10
