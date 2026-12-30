@@ -129,7 +129,8 @@ dmypy.json
 # Mac configure file.
 .DS_Store
 
-# Program run create directory.
-data
-results
-samples
+# Local experiment outputs and caches
+/data/
+/results/
+/samples/
+/.ruff_cache/

@@ -1,0 +1,144 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from pathlib import Path
+from statistics import fmean
+
+import torch
+import torch.distributed as dist
+from torch import nn
+from torch.utils.data import DataLoader
+
+from srcnn.config import PRETRAINED_DIR, BenchmarkSource, Config, load_config
+from srcnn.data.dataset import BenchmarkDataset
+from srcnn.metrics.quality import EvaluationResult, compute_psnr_ssim
+from srcnn.utils.checkpoint import load_weights
+from srcnn.utils.image import bicubic_upsample, replace_luma, rgb_to_y, save_image, tensor_to_bgr
+
+from .runtime import resolve_device
+
+
+@torch.inference_mode()
+def evaluate_batches(
+    model: nn.Module,
+    loaders: Mapping[str, Iterable[dict]],
+    config: Config,
+    device: torch.device,
+    output: Path | None = None,
+    distributed: bool = False,
+) -> EvaluationResult:
+    """Measure image quality for an SRCNN model in evaluation mode.
+
+    Each dataset contributes equally to the overall mean, regardless of its
+    image count. Saving predictions does not change the metric inputs.
+
+    Args:
+        model (nn.Module): SRCNN model on the evaluation device.
+        loaders (Mapping[str, Iterable[dict]]): Named batches of LR inputs, GT targets and filenames.
+        config (Config): Recipe specifying the scale, border crop and luminance policy.
+        device (torch.device): Device for the image batches and score accumulators.
+        output (Path | None, optional): Parent directory for per-dataset predictions.
+        distributed (bool, optional): Sum each benchmark's scores and counts across disjoint rank partitions.
+
+    Returns:
+        EvaluationResult: Per-dataset counts and scores plus the mean of each metric.
+
+    Raises:
+        ValueError: If a loader is empty, a score is non-finite or a pair is invalid.
+    """
+    model.eval()
+    metrics = ["psnr", "ssim"]
+    scale = config.model.scale
+    datasets = {}
+    for name, loader in loaders.items():
+        totals = torch.zeros(len(metrics) + 1, device=device, dtype=torch.float64)
+        count = 0
+        for batch in loader:
+            lr = batch["lr"].to(device, non_blocking=True)
+            gt = batch["gt"].to(device, non_blocking=True)
+            if device.type == "cuda":
+                lr = lr.contiguous(memory_format=torch.channels_last)
+                gt = gt.contiguous(memory_format=torch.channels_last)
+            upsampled = bicubic_upsample(lr, scale)
+            sr_y = model(rgb_to_y(upsampled)).clamp(0, 1)
+            gt_y = rgb_to_y(gt)
+            sr_rgb = None
+            if config.evaluation.y_only:
+                sr_metric, gt_metric = sr_y, gt_y
+            else:
+                sr_rgb = replace_luma(upsampled, sr_y)
+                sr_metric, gt_metric = sr_rgb, gt
+            scores = list(compute_psnr_ssim(sr_metric, gt_metric, scale, y_only=False))
+            totals[:-1] += torch.stack(scores).sum(dim=1, dtype=torch.float64)
+            count += len(sr_y)
+            if output:
+                if sr_rgb is None:
+                    sr_rgb = replace_luma(upsampled, sr_y)
+                for filename, image in zip(batch["name"], sr_rgb, strict=True):
+                    save_image(Path(output, name, filename), tensor_to_bgr(image))
+        totals[-1] = count
+        if distributed:
+            dist.all_reduce(totals)
+        totals = totals.cpu()
+        count = int(totals[-1].item())
+        if not count or not torch.isfinite(totals).all():
+            raise ValueError(f"Empty or non-finite scores for {name}")
+        datasets[name] = dict(zip(metrics, (totals[:-1] / count).tolist(), strict=True), num_images=count)
+    mean = {key: fmean(scores[key] for scores in datasets.values()) for key in metrics}
+    return {"datasets": datasets, "mean": mean}
+
+
+def evaluate(
+    config: Config | str | Path,
+    weights: str | Path | None = None,
+    device: str = "auto",
+    output: str | Path | None = None,
+    *,
+    datasets: list[str] | None = None,
+) -> EvaluationResult:
+    """Evaluate a standalone generator on stored benchmark pairs.
+
+    Args:
+        config (Config | str | Path): Validated recipe or path to a YAML file.
+        weights (str | Path | None, optional): Generator weights. Defaults to the
+            local file named after the recipe in the pretrained model directory.
+        device (str, optional): CPU, CUDA device or automatic device selection.
+        output (str | Path | None, optional): Directory for reconstructed images,
+            grouped by benchmark name.
+        datasets (list[str] | None, optional): Configured names, Hub IDs or local
+            snapshots. Defaults to all benchmarks in the recipe.
+
+    Returns:
+        EvaluationResult: Image counts, quality scores and equally weighted benchmark means.
+
+    Raises:
+        FileNotFoundError: If the requested weights or local split cannot be found.
+        ValueError: If the generator scale differs from the recipe or a benchmark
+            fails validation.
+    """
+    recipe = load_config(config)
+    if datasets is not None:
+        sources = {src.name: src for src in recipe.evaluation.benchmarks}
+        sources.update({src.dataset: src for src in recipe.evaluation.benchmarks})
+        selected = tuple(sources.get(name) or BenchmarkSource(name) for name in datasets)
+        recipe = replace(recipe, evaluation=replace(recipe.evaluation, benchmarks=selected))
+    target = resolve_device(device)
+    model = load_weights(Path(weights) if weights else Path(PRETRAINED_DIR, f"{recipe.name}.pt"))
+    if model.architecture["scale"] != recipe.model.scale:
+        raise ValueError("Generator and evaluation scale differ")
+    if target.type == "cuda":
+        model = model.to(memory_format=torch.channels_last)
+    loaders = {src.name: DataLoader(BenchmarkDataset(src, recipe.model.scale), batch_size=1) for src in recipe.evaluation.benchmarks}
+    return evaluate_batches(model.to(target), loaders, recipe, target, Path(output) if output else None)

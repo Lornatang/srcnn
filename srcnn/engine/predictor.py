@@ -1,0 +1,165 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
+from itertools import batched
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from srcnn.utils.checkpoint import load_weights
+from srcnn.utils.image import bgr_to_tensor, bicubic_upsample, replace_luma, rgb_to_y, save_image, tensor_to_bgr
+
+from .runtime import resolve_device
+
+IMAGE_SUFFIXES = {".bmp", ".png", ".jpeg", ".jpg", ".tiff", ".tif", ".webp", ".ppm", ".pgm", ".jp2"}
+
+
+class Predictor:
+    """Reuse an SRCNN model for OpenCV arrays, single files and image folders.
+
+    Attributes:
+        model (SRCNN): Generator in evaluation mode.
+        device (torch.device): Device used for inference.
+        dtype (torch.dtype): Float16 on CUDA and float32 on CPU.
+        scale (int): Magnification factor read from the generator weights.
+        batch_size (int): Maximum number of folder images considered for one batch.
+        tile_size (int | None): Tile side length in input pixels, or None for full images.
+        tile_overlap (int): Number of context pixels included on each tile edge.
+    """
+
+    def __init__(
+        self,
+        weights: str | Path,
+        device: str = "auto",
+        *,
+        batch_size: int = 1,
+        tile_size: int | None = None,
+        tile_overlap: int | None = None,
+    ):
+        """Load the generator for full-image or tiled prediction.
+
+        Args:
+            weights (str | Path): Standalone generator weight file.
+            device (str, optional): CPU, CUDA device or automatic device selection.
+            batch_size (int, optional): Maximum folder batch size. Tiled inference
+                processes one image at a time.
+            tile_size (int | None, optional): Side length of the tile interior in input
+                pixels. Omit for full-image inference.
+            tile_overlap (int | None, optional): Additional input pixels per edge.
+                Defaults to the receptive-field radius of the three convolutions.
+
+        Raises:
+            ValueError: If the device or tiling settings are invalid or the batch size is not positive.
+        """
+        if type(batch_size) is not int or batch_size < 1 or (tile_size is not None and (type(tile_size) is not int or tile_size < 1)):
+            raise ValueError("batch_size and tile_size must be positive integers")
+        if tile_overlap is not None and (tile_size is None or type(tile_overlap) is not int or tile_overlap < 0):
+            raise ValueError("tile_overlap requires tile_size and a non-negative integer")
+        self.batch_size = batch_size
+        self.tile_size = tile_size
+        self.device = resolve_device(device)
+        self.dtype = torch.float16 if self.device.type == "cuda" else torch.float32
+        generator = load_weights(Path(weights))
+        self.scale = generator.architecture["scale"]
+        # The 9x9, 5x5 and 5x5 convolutions have a receptive-field radius of eight pixels.
+        self.tile_overlap = tile_overlap if tile_overlap is not None else 8
+        self.model = generator.to(self.device, dtype=self.dtype)
+        if self.device.type == "cuda":
+            self.model = self.model.to(memory_format=torch.channels_last)
+
+    @torch.inference_mode()
+    def _predict_batch(self, images: list[torch.Tensor]) -> list[np.ndarray]:
+        """Run a batch of same-sized LR images through pre-upsampling and SRCNN.
+
+        Args:
+            images (list[torch.Tensor]): Normalized RGB tensors with equal shape.
+
+        Returns:
+            list[np.ndarray]: Reconstructed BGR arrays.
+        """
+        batch = torch.stack(images).to(device=self.device, dtype=torch.float32)
+        upsampled = bicubic_upsample(batch, self.scale)
+        luminance = rgb_to_y(upsampled).to(dtype=self.dtype)
+        if self.device.type == "cuda":
+            luminance = luminance.contiguous(memory_format=torch.channels_last)
+        prediction = self.model(luminance).clamp_(0, 1).float()
+        reconstruction = replace_luma(upsampled, prediction)
+        return [tensor_to_bgr(image) for image in reconstruction]
+
+    def __call__(self, image: np.ndarray | Path) -> np.ndarray:
+        """Upscale one image, using overlapping tiles when configured.
+
+        Args:
+            image (np.ndarray | Path): HWC uint8 BGR array or path to an image file.
+
+        Returns:
+            np.ndarray: Upscaled uint8 image in BGR order.
+
+        Raises:
+            ValueError: If the image cannot be decoded or is not an 8-bit BGR image.
+        """
+        tensor = bgr_to_tensor(image)
+        height, width = tensor.shape[-2:]
+        size, margin, scale = self.tile_size, self.tile_overlap, self.scale
+        if size is None or max(height, width) <= size:
+            return self._predict_batch([tensor])[0]
+        # Keep only the center of each padded tile. Stitch on the CPU to bound GPU memory.
+        result = np.empty((height * scale, width * scale, 3), dtype=np.uint8)
+        for y in range(0, height, size):
+            for x in range(0, width, size):
+                top, left = max(0, y - margin), max(0, x - margin)
+                bottom, right = min(height, y + size), min(width, x + size)
+                tile = tensor[:, top : bottom + margin, left : right + margin]
+                sr = self._predict_batch([tile])[0]
+                result[y * scale : bottom * scale, x * scale : right * scale] = sr[
+                    (y - top) * scale : (bottom - top) * scale, (x - left) * scale : (right - left) * scale
+                ]
+        return result
+
+    def predict(self, source: str | Path, output: str | Path) -> None:
+        """Upscale one file or a folder of images.
+
+        Args:
+            source (str | Path): Input file or directory.
+            output (str | Path): Output file or corresponding directory.
+
+        Raises:
+            ValueError: If the source and output resolve to the same path, the input
+                folder contains no supported files, or an image cannot be read.
+            OSError: If the output cannot be written.
+        """
+        source, output = Path(source), Path(output)
+        if source.resolve() == output.resolve():
+            raise ValueError("Choose an output distinct from the input")
+        if not source.is_dir():
+            save_image(output, self(source))
+            return
+
+        paths = sorted(path for path in source.iterdir() if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES)
+        if not paths:
+            raise ValueError(f"Image directory is empty: {source}")
+        if self.tile_size is not None or self.batch_size == 1:
+            for path in paths:
+                save_image(Path(output, path.name), self(path))
+            return
+
+        for batch in batched(paths, self.batch_size):
+            groups: dict[torch.Size, list[tuple[Path, torch.Tensor]]] = {}
+            for path in batch:
+                tensor = bgr_to_tensor(path)
+                groups.setdefault(tensor.shape, []).append((path, tensor))
+            for group in groups.values():
+                outputs = self._predict_batch([tensor for _, tensor in group])
+                for (path, _), result in zip(group, outputs, strict=True):
+                    save_image(Path(output, path.name), result)

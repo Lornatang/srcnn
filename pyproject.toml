@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "srcnn-pytorch"
+version = "0.1.0"
+description = "Image super-resolution with SRCNN in PyTorch"
+requires-python = ">=3.12,<3.14"
+license = "Apache-2.0"
+readme = "README.md"
+dependencies = [
+    "numpy",
+    "opencv-python",
+    "PyYAML",
+    "torch==2.16.0",
+]
+
+[project.urls]
+Repository = "https://github.com/Lornatang/srcnn"
+Documentation = "https://github.com/Lornatang/srcnn/blob/main/docs/experiments.md"
+Issues = "https://github.com/Lornatang/srcnn/issues"
+
+[project.scripts]
+srcnn = "srcnn.cli:main"
+
+[project.optional-dependencies]
+data = ["datasets>=3", "huggingface_hub", "pyarrow"]
+train = ["srcnn-pytorch[data]", "tensorboard"]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
+
+[tool.setuptools.package-data]
+srcnn = ["configs/*.yaml"]
+
+[tool.setuptools.packages.find]
+namespaces = true
+include = ["srcnn", "srcnn.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 150
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "E501", "F", "I", "B", "D", "N801", "N802"]
+ignore = ["D100", "D104"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D103"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true

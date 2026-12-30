@@ -1,0 +1,97 @@
+import random
+
+import numpy as np
+import pytest
+import torch
+
+from srcnn.utils.image import (
+    bgr_to_tensor,
+    bicubic_downsample,
+    bicubic_upsample,
+    random_crop,
+    replace_luma,
+    rgb_to_y,
+    rgb_to_ycbcr,
+    tensor_to_bgr,
+    ycbcr_to_rgb,
+)
+
+
+@pytest.mark.parametrize("scale", [2, 3, 4, 8])
+def test_bicubic_downsample_matches_individual_images(scale):
+    gt = torch.rand(2, 3, 96, 96)
+    lr = bicubic_downsample(gt, scale)
+    assert lr.shape == (2, 3, 96 // scale, 96 // scale)
+    torch.testing.assert_close(lr, torch.stack([bicubic_downsample(image, scale) for image in gt]))
+
+
+def test_training_crop_preserves_original_orientation():
+    image = np.arange(96 * 96 * 3, dtype=np.uint8).reshape(96, 96, 3)
+    np.testing.assert_array_equal(random_crop(image, 96, rng=random.Random(0)), image)
+
+
+def test_image_conversion_preserves_padded_pixels_and_rounds_rgb():
+    patch = random_crop(np.full((1, 19, 3), [0, 127, 255], np.uint8), 64, rng=random.Random(0))
+    assert patch.dtype == np.uint8
+    rgb = torch.tensor([1.0, 127 / 255, 0.0]).view(3, 1, 1)
+    torch.testing.assert_close(bgr_to_tensor(patch), rgb.expand(3, 64, 64))
+    np.testing.assert_array_equal(tensor_to_bgr(torch.tensor([0.5, 0.2, 0.1]).view(3, 1, 1)), [[[26, 51, 128]]])
+
+
+@pytest.mark.parametrize("scale", [2, 3, 4, 8])
+def test_downsampling_clamps_bicubic_overshoot(scale):
+    image = torch.zeros(3, 96, 96)
+    image[:, :, 48:] = 1.0
+    lr = bicubic_downsample(image, scale)
+    assert lr.min() == 0 and lr.max() == 1
+
+
+@pytest.mark.parametrize("scale", [2, 3, 4, 8])
+def test_downsampling_preserves_linear_interiors(scale):
+    ramp = torch.linspace(0, 1, 96).view(1, 1, 96).expand(3, 96, 96)
+    result = bicubic_downsample(ramp, scale)
+    expected = (torch.arange(96 // scale) * scale + (scale - 1) / 2) / 95
+    torch.testing.assert_close(result[0, 5, 2:-2], expected[2:-2])
+
+
+@pytest.mark.parametrize("scale", [2, 3, 4])
+def test_bicubic_upsample_and_preupsample_shapes(scale):
+    lr = torch.rand(2, 3, 11, 13)
+    up = bicubic_upsample(lr, scale)
+    assert up.shape == (2, 3, 11 * scale, 13 * scale)
+    assert up.min() >= 0 and up.max() <= 1
+    single = bicubic_upsample(lr[0], scale)
+    torch.testing.assert_close(single, up[0])
+
+
+@pytest.mark.parametrize("scale", [0, -1, 2.0, True])
+def test_resize_rejects_invalid_scale(scale):
+    with pytest.raises(ValueError):
+        bicubic_downsample(torch.rand(3, 8, 8), scale)
+    with pytest.raises(ValueError):
+        bicubic_upsample(torch.rand(3, 8, 8), scale)
+
+
+def test_bicubic_downsample_rejects_indivisible_dimensions():
+    with pytest.raises(ValueError, match="divisible"):
+        bicubic_downsample(torch.rand(1, 3, 10, 12), 4)
+
+
+def test_ycbcr_roundtrip_and_luma_replacement():
+    rgb = torch.rand(2, 3, 16, 24)
+    ycbcr = rgb_to_ycbcr(rgb)
+    torch.testing.assert_close(ycbcr[:, :1], rgb_to_y(rgb))
+    torch.testing.assert_close(ycbcr_to_rgb(ycbcr).clamp(0, 1), rgb, atol=2e-5, rtol=0)
+    replaced = replace_luma(rgb, rgb_to_y(rgb))
+    torch.testing.assert_close(replaced, rgb, atol=2e-5, rtol=0)
+    with pytest.raises(ValueError):
+        replace_luma(rgb, torch.rand(2, 1, 8, 8))
+
+
+def test_color_conversion_rejects_wrong_layout():
+    with pytest.raises(ValueError):
+        rgb_to_y(torch.rand(3, 8, 8))
+    with pytest.raises(ValueError):
+        rgb_to_ycbcr(torch.rand(1, 1, 8, 8))
+    with pytest.raises(ValueError):
+        ycbcr_to_rgb(torch.rand(1, 1, 8, 8))

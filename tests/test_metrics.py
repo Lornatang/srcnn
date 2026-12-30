@@ -1,0 +1,55 @@
+import numpy as np
+import pytest
+import torch
+
+from srcnn.metrics.quality import compute_psnr_ssim
+
+
+def test_image_metrics_preserve_per_image_scores_and_negative_ssim():
+    tiles = torch.arange(64) // 4
+    gt = ((tiles[:, None] + tiles) % 2).float().expand(2, 3, 64, 64).contiguous()
+    sr = gt.clone()
+    sr[0] = 1 - gt[0]
+    psnr, ssim = compute_psnr_ssim(sr, gt, border=4, y_only=False)
+    assert psnr.tolist() == pytest.approx([0.0, 80.0], abs=1e-4)
+    assert ssim[0] < -0.9 and ssim[1] > 0.99
+
+
+@pytest.mark.parametrize("y_only", [True, False])
+def test_ssim_matches_luminance_term_on_constant_images(y_only):
+    levels = torch.arange(1, 256, dtype=torch.float32).view(-1, 1, 1, 1)
+    sr = levels.expand(-1, 3, 16, 16)
+    _, ssim = compute_psnr_ssim(sr / 255, (sr - 1) / 255, border=0, y_only=y_only)
+    x = levels.flatten().double()
+    y = x - 1
+    if y_only:
+        x, y = (torch.round(16 + value * 219 / 255) for value in (x, y))
+    c1 = (0.01 * 255) ** 2
+    expected = (2 * x * y + c1) / (x.square() + y.square() + c1)
+    torch.testing.assert_close(ssim.double(), expected, atol=1e-7, rtol=0)
+
+
+def test_psnr_excludes_border_and_uses_bt601():
+    gt = torch.zeros(1, 3, 32, 32)
+    sr = gt.clone()
+    sr[:, 0] = 1
+    sr[:, :, :4] = 1
+    psnr, _ = compute_psnr_ssim(sr, gt, border=4, y_only=True)
+    assert psnr.item() == pytest.approx(-20 * np.log10(65.481 / 255), abs=1e-5)
+
+
+def test_single_channel_metrics_and_validation():
+    gt = torch.zeros(2, 1, 24, 24)
+    sr = torch.zeros(2, 1, 24, 24)
+    sr[1] = 1
+    psnr, ssim = compute_psnr_ssim(sr, gt, border=2, y_only=True)
+    assert psnr.tolist() == pytest.approx([80.0, 0.0], abs=1e-4)
+    assert ssim[0] > 0.999 and ssim[1] < 0.001
+    with pytest.raises(ValueError):
+        compute_psnr_ssim(torch.zeros(1, 1, 10, 10), torch.zeros(1, 1, 10, 10), border=0)
+    with pytest.raises(ValueError):
+        compute_psnr_ssim(torch.zeros(1, 2, 16, 16), torch.zeros(1, 2, 16, 16), border=0)
+    with pytest.raises(ValueError):
+        compute_psnr_ssim(torch.zeros(1, 1, 16, 16), torch.zeros(1, 1, 16, 15), border=0)
+    with pytest.raises(ValueError):
+        compute_psnr_ssim(torch.zeros(1, 1, 16, 16), torch.zeros(1, 1, 16, 16), border=-1)

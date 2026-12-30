@@ -1,4 +1,4 @@
-# Copyright 2022 Dakewe Biotech Corporation. All Rights Reserved.
+# Copyright Larry. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License");
 #   you may not use this file except in compliance with the License.
 #   You may obtain a copy of the License at
@@ -11,8 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
-import os
+from .cli import main
 
-# Prepare dataset
-os.system("python ./prepare_dataset.py --images_dir ../data/T91/original --output_dir ../data/T91/SRCNN/train --image_size 33 --step 14 --num_workers 16")
-os.system("python ./split_train_valid_dataset.py --train_images_dir ../data/T91/SRCNN/train --valid_images_dir ../data/T91/SRCNN/valid --valid_samples_ratio 0.1")
+if __name__ == "__main__":
+    main()

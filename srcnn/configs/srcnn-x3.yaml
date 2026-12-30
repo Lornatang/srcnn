@@ -1,0 +1,55 @@
+model:
+  scale: 3
+  channels: 64
+  mapping_channels: 32
+  initial_weights: null
+
+data:
+  train:
+    dataset: ChangyuLiu/ImageNet
+    split: validation
+    revision: 2eeae33e131bf1db85641c447f20e2a5575480d1
+  patch_size: 96
+  batch_size: 16
+  workers: 4
+  prefetch_factor: 2
+  validation_batch_size: 8
+
+train:
+  epochs: 100
+  seed: 0
+  ema_decay: 0.999
+  ema_buffers: false
+  log_interval: 100
+
+optimizer:
+  lr: 0.0001
+  momentum: 0.9
+  weight_decay: 0.0001
+  nesterov: false
+  reconstruction_lr_scale: 0.1
+  milestones: []
+  gamma: 0.1
+
+loss:
+  pixel: 1.0
+
+evaluation:
+  selection_metric: psnr
+  y_only: true
+  benchmarks:
+  - dataset: ChangyuLiu/Set5
+    degradation: bicubic
+    expected_count: 5
+    split: test
+    revision: dc763738f41206a7f195831e50f0cf16a4abd051
+  - dataset: ChangyuLiu/Set14
+    degradation: bicubic
+    expected_count: 14
+    split: test
+    revision: 8dda982e72f45629547286319c2d10c7fd393d53
+  - dataset: ChangyuLiu/BSD100
+    degradation: bicubic
+    expected_count: 100
+    split: test
+    revision: fd7f0f514e6ca10583505ecafc6af7e74d4d6af0
