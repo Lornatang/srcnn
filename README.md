@@ -9,7 +9,7 @@ the upsampled chroma.
 
 ## Quick start
 
-Use Python 3.13 (recommended) or 3.12.
+Use Python 3.13.x and PyTorch 2.16.0 or later.
 Download the 2× generator and upscale the sample butterfly.
 
 ```bash

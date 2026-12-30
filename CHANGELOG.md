@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Require Python 3.13.x and PyTorch 2.16.0 or later.
 - Reorganized SRCNN into a typed srcnn package with lazy top-level API and console script.
 - Added validated YAML recipes for 2x, 3x and 4x with pinned Parquet snapshots.
 - Added deterministic training sampling, equal-weight benchmark evaluation and resumable EMA training.

@@ -1,6 +1,6 @@
 # Development
 
-Use Python 3.13 (supported: 3.12 and 3.13) from the checkout root.
+Use **Python 3.13.x** and run these commands from the checkout root.
 
 ```shell
 python -m pip install -e ".[train,dev]"
