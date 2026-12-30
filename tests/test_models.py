@@ -1,3 +1,16 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
 import pytest
 import torch
 
@@ -6,6 +19,7 @@ from srcnn.models.networks import SRCNN
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_srcnn_preserves_pre_upsampled_shape(scale):
+    """Preserve spatial size and state-dict keys for every supported scale."""
     model = SRCNN(scale, channels=8, mapping_channels=4).eval()
     keys = set(model.state_dict())
     assert keys == {
@@ -24,17 +38,20 @@ def test_srcnn_preserves_pre_upsampled_shape(scale):
 
 @pytest.mark.parametrize("scale", [0, 1, 5, 2.0, False])
 def test_srcnn_rejects_invalid_scale(scale):
+    """Reject unsupported and non-integer scale values."""
     with pytest.raises(ValueError):
         SRCNN(scale)
 
 
 @pytest.mark.parametrize("channels,mapping_channels", [(0, 4), (4, 0), (False, 4), (4, 2.0)])
 def test_srcnn_rejects_invalid_channel_widths(channels, mapping_channels):
+    """Reject non-positive and boolean channel widths."""
     with pytest.raises(ValueError):
         SRCNN(2, channels, mapping_channels)
 
 
 def test_srcnn_preserves_gradients_outside_display_range():
+    """Keep gradients defined for raw predictions outside [0, 1]."""
     model = SRCNN(2, 4, 2)
     with torch.no_grad():
         model.reconstruction.weight.zero_()
@@ -46,6 +63,7 @@ def test_srcnn_preserves_gradients_outside_display_range():
 
 
 def test_srcnn_initialization_matches_paper():
+    """Initialize every filter from N(0, 0.001) with zero biases."""
     torch.manual_seed(0)
     model = SRCNN()
     assert model.receptive_field_radius == 8
@@ -56,6 +74,7 @@ def test_srcnn_initialization_matches_paper():
 
 
 def test_srcnn_convolution_kernels_match_paper():
+    """Match the 9-5-5 convolution kernel sizes and activation layout."""
     model = SRCNN()
     assert tuple(model.features[0].weight.shape) == (64, 1, 9, 9)
     assert tuple(model.map[0].weight.shape) == (32, 64, 5, 5)

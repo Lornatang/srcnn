@@ -241,10 +241,31 @@ shard hashes and training settings.
 When y_only is false, predicted luminance is combined with chroma from the bicubic
 upsampled input and PSNR/SSIM are computed over RGB channels.
 
+## Model weights
+
+Fetch a verified standalone generator into results/pretrained_models/:
+
+```shell
+srcnn download srcnn-x2
+srcnn download all
+```
+
+The downloader retrieves the original T91 `.pth.tar` checkpoint from the legacy
+[Google Drive folder](https://drive.google.com/drive/folders/17ju2HN7Y6pyPK2CC_AqnAfTOe9_3hCQ8),
+verifies its SHA-256 digest against `srcnn/SHA256SUMS`, converts it to a standalone
+`.pt` file and reuses an existing valid local copy.
+
+| Model | Legacy checkpoint | Source SHA-256 |
+| --- | --- | --- |
+| `srcnn-x2` | `srcnn_x2-T91-7d6e0623.pth.tar` | `0a9140dd5637fde1ac5b508549bc8994d89920b62a7f433f4618a3f7dc2a0599` |
+| `srcnn-x3` | `srcnn_x3-T91-919a959c.pth.tar` | `b60d8f4cfb5c3ca92745a49cd010218b72ae42acc109e470d8df22c36e71c868` |
+| `srcnn-x4` | `srcnn_x4-T91-7c460643.pth.tar` | `7b1b855456fd7f524b73a0f23c6d1c62e0dbbfee0923b75d0605c3c46ccfd11a` |
+
 ## Legacy weights
 
 The original scripts trained a state_dict checkpoint whose architecture widths were
-fixed at 64 and 32. Convert it before prediction or evaluation:
+fixed at 64 and 32. To convert a manually downloaded checkpoint before prediction or
+evaluation:
 
 ```shell
 python scripts/convert_legacy_weights.py --input legacy.pth.tar --output results/pretrained_models/srcnn-x2.pt --scale 2

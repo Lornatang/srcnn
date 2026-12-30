@@ -1,3 +1,16 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -23,6 +36,7 @@ BENCHMARK = BenchmarkSource("org/test")
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_config_round_trips_published_recipes(scale, tmp_path):
+    """Round-trip each published recipe through YAML with paper defaults."""
     config = load_config(f"srcnn-x{scale}")
     assert config.name == f"srcnn-x{scale}"
     assert config.model.scale == scale and config.model.channels == 64 and config.model.mapping_channels == 32
@@ -92,12 +106,14 @@ def test_config_round_trips_published_recipes(scale, tmp_path):
     ],
 )
 def test_config_section_rejects_invalid_values(section, values):
+    """Reject invalid field values at configuration-section construction."""
     with pytest.raises(ValueError):
         section(**values)
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_config_allows_paper_size_patch_for_every_scale(scale):
+    """Allow the paper's 33-pixel sub-image for every supported scale."""
     config = Config(
         data=DataConfig(TRAIN, patch_size=33),
         evaluation=EvaluationConfig((BENCHMARK,)),
@@ -120,6 +136,7 @@ def test_config_allows_paper_size_patch_for_every_scale(scale):
     ],
 )
 def test_load_config_rejects_invalid_yaml(tmp_path, bad):
+    """Wrap malformed recipe fields and unknown keys as ValueError."""
     path = Path(tmp_path, "bad.yaml")
     values = asdict(load_config("srcnn-x2"))
     values.update(yaml.safe_load(bad))
@@ -129,6 +146,7 @@ def test_load_config_rejects_invalid_yaml(tmp_path, bad):
 
 
 def test_config_round_trips_learning_rate_milestones(tmp_path):
+    """Round-trip a custom learning-rate milestone schedule."""
     base = load_config("srcnn-x2")
     cfg = replace(base, optimizer=replace(base.optimizer, milestones=(10, 20), gamma=0.5))
     path = Path(tmp_path, "schedule.yaml")
@@ -137,6 +155,7 @@ def test_config_round_trips_learning_rate_milestones(tmp_path):
 
 
 def test_resume_settings_require_matching_benchmarks(sample_config):
+    """Keep selection inputs in resume settings but allow loader tuning."""
     settings = sample_config.build_resume_settings()
     loader_data = replace(sample_config.data, workers=3, prefetch_factor=4, validation_batch_size=1)
     assert settings != replace(sample_config, evaluation=EvaluationConfig((BENCHMARK,))).build_resume_settings()

@@ -14,3 +14,6 @@
 - Unified validation and evaluation on Set5, Set14 and BSD200; replaced the BSD100 benchmark snapshot.
 - Derived 36,232 PyTorch epochs from the paper's 8e8 sub-image backpropagations and 22,080 processed samples per epoch.
 - Moved sample images from figure/ to assets/ and updated documentation links.
+- Added Apache headers and Google-style docstrings to the test suite, removed the test-only ruff exemption, and typed SGD parameter groups so mypy passes.
+- Added `srcnn download` with a packaged SHA-256 manifest and automatic conversion of legacy T91 checkpoints to standalone `.pt` weights.
+- Reworked README structure to mirror the reference repository: quick start, model weights, datasets, evaluate, train and Python API.

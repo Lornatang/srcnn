@@ -1,3 +1,16 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
 import numpy as np
 import pytest
 import torch
@@ -6,6 +19,7 @@ from srcnn.metrics.quality import compute_psnr_ssim
 
 
 def test_image_metrics_preserve_per_image_scores_and_negative_ssim():
+    """Return per-image PSNR/SSIM and keep negative SSIM values."""
     tiles = torch.arange(64) // 4
     gt = ((tiles[:, None] + tiles) % 2).float().expand(2, 3, 64, 64).contiguous()
     sr = gt.clone()
@@ -17,6 +31,7 @@ def test_image_metrics_preserve_per_image_scores_and_negative_ssim():
 
 @pytest.mark.parametrize("y_only", [True, False])
 def test_ssim_matches_luminance_term_on_constant_images(y_only):
+    """Match analytic SSIM for constant images across both color modes."""
     levels = torch.arange(1, 256, dtype=torch.float32).view(-1, 1, 1, 1)
     sr = levels.expand(-1, 3, 16, 16)
     _, ssim = compute_psnr_ssim(sr / 255, (sr - 1) / 255, border=0, y_only=y_only)
@@ -30,6 +45,7 @@ def test_ssim_matches_luminance_term_on_constant_images(y_only):
 
 
 def test_psnr_excludes_border_and_uses_bt601():
+    """Exclude the configured border and apply BT.601 luminance weights."""
     gt = torch.zeros(1, 3, 32, 32)
     sr = gt.clone()
     sr[:, 0] = 1
@@ -39,6 +55,7 @@ def test_psnr_excludes_border_and_uses_bt601():
 
 
 def test_single_channel_metrics_and_validation():
+    """Score single-channel luminance and reject invalid metric inputs."""
     gt = torch.zeros(2, 1, 24, 24)
     sr = torch.zeros(2, 1, 24, 24)
     sr[1] = 1

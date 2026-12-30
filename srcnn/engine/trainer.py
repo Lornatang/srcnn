@@ -20,7 +20,7 @@ from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import torch
 import torch.distributed as dist
@@ -138,12 +138,13 @@ class Trainer:
         if self.context.distributed:
             devices = [torch.cuda.current_device()] if self.use_cuda else None
             forward = DistributedDataParallel(forward, device_ids=devices, gradient_as_bucket_view=True)
+        param_groups: list[dict[str, Any]] = [
+            {"params": model.features.parameters()},
+            {"params": model.map.parameters()},
+            {"params": model.reconstruction.parameters(), "lr": settings.lr * settings.reconstruction_lr_scale},
+        ]
         optimizer = SGD(
-            [
-                {"params": model.features.parameters()},
-                {"params": model.map.parameters()},
-                {"params": model.reconstruction.parameters(), "lr": settings.lr * settings.reconstruction_lr_scale},
-            ],
+            param_groups,
             lr=settings.lr,
             momentum=settings.momentum,
             weight_decay=settings.weight_decay,

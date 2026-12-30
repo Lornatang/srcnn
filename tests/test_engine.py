@@ -1,3 +1,16 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
 import csv
 import json
 import sys
@@ -24,6 +37,7 @@ CPU = TrainingContext(torch.device("cpu"))
 
 
 def test_initial_weights_require_matching_architecture(sample_config, tmp_path):
+    """Load matching initial weights and reject architecture mismatches."""
     path = Path(tmp_path, "initial.pt")
     model = SRCNN(2, 4, 2)
     save_weights(path, model)
@@ -36,6 +50,7 @@ def test_initial_weights_require_matching_architecture(sample_config, tmp_path):
 
 
 def test_training_loss_uses_central_valid_region(sample_config):
+    """Compute MSE only over the central 17x17 valid response."""
     trainer = Trainer(sample_config, CPU)
     lr = torch.rand(1, 3, 33, 33)
     gt = torch.rand(1, 3, 33, 33)
@@ -48,12 +63,14 @@ def test_training_loss_uses_central_valid_region(sample_config):
 
 
 def test_training_runs_with_paper_subimage_size_for_scale_two(sample_config, tmp_path):
+    """Train with a 33x33 sub-image at an even upscaling factor."""
     cfg = replace(sample_config, data=replace(sample_config.data, patch_size=33))
     run = train(cfg, device="cpu", output=tmp_path)
     assert Path(run, "last.pt").is_file()
 
 
 def test_trainer_counts_only_successful_updates(sample_config, monkeypatch):
+    """Count only optimizer steps that actually update the generator."""
     trainer = Trainer(sample_config, CPU)
     monkeypatch.setattr(trainer.scaler, "step", lambda *args: None)
     trainer.train_batch(torch.randn(1, 3, 6, 6), torch.zeros(1, 3, 12, 12))
@@ -62,6 +79,7 @@ def test_trainer_counts_only_successful_updates(sample_config, monkeypatch):
 
 
 def test_training_resumes_from_epoch_checkpoint(sample_config, tmp_path):
+    """Restore metrics, history and weights when resuming an epoch."""
     cfg = sample_config
     run = train(cfg, device="cpu", output=tmp_path)
     first = torch.load(Path(run, "last.pt"), weights_only=True)
@@ -104,6 +122,7 @@ def test_training_resumes_from_epoch_checkpoint(sample_config, tmp_path):
 
 
 def test_training_applies_and_resumes_learning_rate_milestones(sample_config, tmp_path):
+    """Apply MultiStepLR decay and restore it on resume."""
     cfg = replace(sample_config, optimizer=replace(sample_config.optimizer, milestones=(1,), gamma=0.1))
     run = train(cfg, device="cpu", output=tmp_path)
     state = torch.load(Path(run, "last.pt"), weights_only=True)["states"]
@@ -119,6 +138,7 @@ def test_training_applies_and_resumes_learning_rate_milestones(sample_config, tm
 
 
 def test_invalid_resume_preserves_artifacts(sample_config, tmp_path):
+    """Reject a completed resume without changing run artifacts."""
     run = train(sample_config, output=tmp_path, device="cpu")
     checkpoint = Path(run, "last.pt")
     Path(run, "best.pt").unlink()
@@ -130,6 +150,7 @@ def test_invalid_resume_preserves_artifacts(sample_config, tmp_path):
 
 
 def test_resume_repairs_interrupted_epoch(sample_config, tmp_path, monkeypatch):
+    """Repair best weights and CSV from the last committed checkpoint."""
     run = train(sample_config, device="cpu", output=tmp_path)
     best = Path(run, "best.pt")
     original = load_weights(best).state_dict()
@@ -139,6 +160,7 @@ def test_resume_repairs_interrupted_epoch(sample_config, tmp_path, monkeypatch):
     save = torch.save
 
     def fail_checkpoint(payload, destination):
+        """Raise while writing a simulated partial training checkpoint."""
         if "progress" in payload:
             destination.write_bytes(b"incomplete")
             raise OSError("disk full")
@@ -162,6 +184,7 @@ def test_resume_repairs_interrupted_epoch(sample_config, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("workers", [0, 1])
 def test_resumed_training_matches_continuous_run(sample_config, tmp_path, workers):
+    """Match uninterrupted training after changing worker count on resume."""
     sample_config = replace(sample_config, data=replace(sample_config.data, workers=workers))
     two = replace(sample_config, train=replace(sample_config.train, epochs=2))
     continuous = train(two, output=tmp_path, device="cpu")
@@ -176,6 +199,7 @@ def test_resumed_training_matches_continuous_run(sample_config, tmp_path, worker
 
 @pytest.mark.parametrize("buffers", [False, True])
 def test_trainer_exports_ema_generator(sample_config, tmp_path, buffers):
+    """Export EMA parameters with and without averaged buffers."""
     cfg = replace(
         sample_config,
         data=replace(sample_config.data, batch_size=1),
@@ -190,6 +214,7 @@ def test_trainer_exports_ema_generator(sample_config, tmp_path, buffers):
 
 
 def test_evaluation_selects_benchmarks_and_averages_scores(sample_config, tmp_path):
+    """Select benchmarks, save predictions and average dataset scores equally."""
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(2, 4, 2))
     scores = evaluate(sample_config, path, device="cpu", output=Path(tmp_path, "images"))
@@ -205,6 +230,7 @@ def test_evaluation_selects_benchmarks_and_averages_scores(sample_config, tmp_pa
 
 
 def test_prediction_clips_and_rounds_output_pixels(tmp_path):
+    """Clip output luminance and round reconstructed pixels to uint8."""
     model = SRCNN(2, 4, 2)
     path = Path(tmp_path, "net.pt")
     with torch.no_grad():
@@ -219,6 +245,7 @@ def test_prediction_clips_and_rounds_output_pixels(tmp_path):
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_predictor_preserves_pixels_after_tiling(tmp_path, scale):
+    """Match tiled prediction with full-image prediction within one level."""
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(scale, 4, 2))
     image = np.random.default_rng(0).integers(0, 256, (39, 51, 3), dtype=np.uint8)
@@ -239,6 +266,7 @@ def test_predictor_preserves_pixels_after_tiling(tmp_path, scale):
 
 
 def test_predictor_batches_mixed_sizes(tmp_path, monkeypatch):
+    """Batch only equal-sized folder images and write all outputs."""
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(2, 4, 2))
     source = Path(tmp_path, "images")
@@ -255,6 +283,7 @@ def test_predictor_batches_mixed_sizes(tmp_path, monkeypatch):
 
 
 def test_predictor_rejects_invalid_settings(tmp_path):
+    """Reject invalid batch, tile and overlap settings."""
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(2, 4, 2))
     with pytest.raises(ValueError):
@@ -266,6 +295,7 @@ def test_predictor_rejects_invalid_settings(tmp_path):
 
 
 def test_small_model_overfits_one_pair(sample_config):
+    """Reduce reconstruction loss when overfitting one synthetic pair."""
     torch.manual_seed(7)
     cfg = replace(sample_config, optimizer=replace(sample_config.optimizer, lr=0.02))
     trainer = Trainer(cfg, CPU)
@@ -275,12 +305,32 @@ def test_small_model_overfits_one_pair(sample_config):
     assert losses[-1] < losses[0] * 0.5
 
 
+def test_cli_download_dispatches_model_and_all(monkeypatch, capsys):
+    """Dispatch single-model and all-model download commands through the CLI."""
+    import srcnn.cli as cli
+
+    calls = []
+
+    def fake_download(name):
+        """Record a model name and return a stand-in path."""
+        calls.append(name)
+        return Path(name)
+
+    monkeypatch.setattr(cli, "download_weights", fake_download)
+    cli.main(["download", "srcnn-x2"])
+    assert calls == ["srcnn-x2"] and capsys.readouterr().out.strip() == "srcnn-x2"
+    cli.main(["download", "all"])
+    assert calls == ["srcnn-x2", "srcnn-x2", "srcnn-x3", "srcnn-x4"]
+
+
 def test_cli_import_does_not_load_torch():
+    """Import the CLI without loading PyTorch."""
     result = check_output([sys.executable, "-c", "import sys; import srcnn.cli; print('torch' in sys.modules)"], text=True)
     assert result.strip() == "False"
 
 
 def test_cli_runs_training_evaluation_and_prediction(sample_config, tmp_path, monkeypatch, capsys):
+    """Exercise training, evaluation and tiled prediction through the CLI."""
     monkeypatch.chdir(tmp_path)
     recipe_path = Path(tmp_path, "small.yaml")
     recipe_path.write_text(yaml.safe_dump(asdict(sample_config)))

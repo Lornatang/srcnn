@@ -1,3 +1,16 @@
+# Copyright Larry. All Rights Reserved.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ==============================================================================
 import random
 
 import numpy as np
@@ -21,6 +34,7 @@ from srcnn.utils.image import (
 
 @pytest.mark.parametrize("scale", [2, 3, 4, 8])
 def test_bicubic_downsample_matches_individual_images(scale):
+    """Keep batched antialiased downsampling independent per image."""
     gt = torch.rand(2, 3, 96, 96)
     lr = bicubic_downsample(gt, scale)
     assert lr.shape == (2, 3, 96 // scale, 96 // scale)
@@ -28,11 +42,13 @@ def test_bicubic_downsample_matches_individual_images(scale):
 
 
 def test_training_crop_preserves_original_orientation():
+    """Return the original image when the crop covers its full size."""
     image = np.arange(96 * 96 * 3, dtype=np.uint8).reshape(96, 96, 3)
     np.testing.assert_array_equal(random_crop(image, 96, rng=random.Random(0)), image)
 
 
 def test_image_conversion_preserves_padded_pixels_and_rounds_rgb():
+    """Preserve padded pixels, channel order and rounded RGB bytes."""
     patch = random_crop(np.full((1, 19, 3), [0, 127, 255], np.uint8), 64, rng=random.Random(0))
     assert patch.dtype == np.uint8
     rgb = torch.tensor([1.0, 127 / 255, 0.0]).view(3, 1, 1)
@@ -42,6 +58,7 @@ def test_image_conversion_preserves_padded_pixels_and_rounds_rgb():
 
 @pytest.mark.parametrize("scale", [2, 3, 4, 8])
 def test_downsampling_clamps_bicubic_overshoot(scale):
+    """Clamp bicubic downsample overshoot to [0, 1]."""
     image = torch.zeros(3, 96, 96)
     image[:, :, 48:] = 1.0
     lr = bicubic_downsample(image, scale)
@@ -50,6 +67,7 @@ def test_downsampling_clamps_bicubic_overshoot(scale):
 
 @pytest.mark.parametrize("scale", [2, 3, 4, 8])
 def test_downsampling_preserves_linear_interiors(scale):
+    """Sample half-pixel centers correctly for every resize scale."""
     ramp = torch.linspace(0, 1, 96).view(1, 1, 96).expand(3, 96, 96)
     result = bicubic_downsample(ramp, scale)
     expected = (torch.arange(96 // scale) * scale + (scale - 1) / 2) / 95
@@ -58,6 +76,7 @@ def test_downsampling_preserves_linear_interiors(scale):
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_bicubic_upsample_and_preupsample_shapes(scale):
+    """Return exact scale-factor shapes for batched and single images."""
     lr = torch.rand(2, 3, 11, 13)
     up = bicubic_upsample(lr, scale)
     assert up.shape == (2, 3, 11 * scale, 13 * scale)
@@ -69,6 +88,7 @@ def test_bicubic_upsample_and_preupsample_shapes(scale):
 @pytest.mark.parametrize("size", [(33, 33), (33, 41)])
 @pytest.mark.parametrize("scale", [2, 3, 4])
 def test_bicubic_preupsample_supports_paper_subimage_sizes(size, scale):
+    """Pre-upsample odd and 33-pixel sub-images at every scale."""
     image = torch.rand(2, 3, *size)
     result = bicubic_preupsample(image, scale)
     assert result.shape == image.shape
@@ -78,6 +98,7 @@ def test_bicubic_preupsample_supports_paper_subimage_sizes(size, scale):
 
 
 def test_bicubic_resize_rejects_invalid_size():
+    """Reject malformed resize targets and non-image tensors."""
     with pytest.raises(ValueError):
         bicubic_resize(torch.rand(3, 8, 8), (0, 8))
     with pytest.raises(ValueError):
@@ -86,6 +107,7 @@ def test_bicubic_resize_rejects_invalid_size():
 
 @pytest.mark.parametrize("scale", [0, -1, 2.0, True])
 def test_resize_rejects_invalid_scale(scale):
+    """Reject invalid scale factors for both resize directions."""
     with pytest.raises(ValueError):
         bicubic_downsample(torch.rand(3, 8, 8), scale)
     with pytest.raises(ValueError):
@@ -93,11 +115,13 @@ def test_resize_rejects_invalid_scale(scale):
 
 
 def test_bicubic_downsample_rejects_indivisible_dimensions():
+    """Reject downsampling dimensions not divisible by scale."""
     with pytest.raises(ValueError, match="divisible"):
         bicubic_downsample(torch.rand(1, 3, 10, 12), 4)
 
 
 def test_ycbcr_roundtrip_and_luma_replacement():
+    """Round-trip YCbCr and replace luminance while preserving chroma."""
     rgb = torch.rand(2, 3, 16, 24)
     ycbcr = rgb_to_ycbcr(rgb)
     torch.testing.assert_close(ycbcr[:, :1], rgb_to_y(rgb))
@@ -109,6 +133,7 @@ def test_ycbcr_roundtrip_and_luma_replacement():
 
 
 def test_color_conversion_rejects_wrong_layout():
+    """Reject non-NCHW and non-RGB tensors in color conversions."""
     with pytest.raises(ValueError):
         rgb_to_y(torch.rand(3, 8, 8))
     with pytest.raises(ValueError):

@@ -3,9 +3,10 @@
 Use Python 3.13 (supported: 3.12 and 3.13) from the checkout root.
 
 ```shell
-python -m pip install -e ".[train]"
+python -m pip install -e ".[train,dev]"
 python -m ruff check .
 python -m ruff format --check .
+python -m mypy srcnn
 python -m pytest -q
 ```
 
@@ -53,5 +54,5 @@ Limit each line to 150 characters. Add behavioral tests alongside changes.
 | test_image.py | Crops, bicubic pre-upsampling (including 33-pixel sub-images) and YCbCr conversion |
 | test_metrics.py | PSNR and SSIM formulas |
 | test_data.py | Parquet schemas, stride-14 sub-image indexing, crop determinism and rank partition |
-| test_checkpoint.py | Portable weights, async snapshots, resume checks and legacy conversion |
+| test_checkpoint.py | Portable weights, download verification, async snapshots, resume checks and legacy conversion |
 | test_engine.py | Training, central-region loss, recovery, evaluation, prediction, tiling and CLI |

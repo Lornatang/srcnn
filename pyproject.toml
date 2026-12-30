@@ -27,10 +27,10 @@ srcnn = "srcnn.cli:main"
 [project.optional-dependencies]
 data = ["datasets>=3", "huggingface_hub", "pyarrow"]
 train = ["srcnn-pytorch[data]", "tensorboard"]
-dev = ["pytest==9.2.0", "ruff==0.17.8"]
+dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8", "types-PyYAML"]
 
 [tool.setuptools.package-data]
-srcnn = ["configs/*.yaml"]
+srcnn = ["SHA256SUMS", "configs/*.yaml"]
 
 [tool.setuptools.packages.find]
 namespaces = true
@@ -52,8 +52,6 @@ ignore = ["D100", "D104"]
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["D103"]
 
 [tool.mypy]
 python_version = "3.12"
