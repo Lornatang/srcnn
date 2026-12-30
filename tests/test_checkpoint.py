@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ==============================================================================
+import hashlib
 import random
 from pathlib import Path
 from unittest.mock import Mock
@@ -19,12 +20,46 @@ import pytest
 import torch
 
 from srcnn import train
+from srcnn.cli import main as cli_main
 from srcnn.engine.runtime import TrainingContext
 from srcnn.engine.trainer import Trainer
 from srcnn.models.networks import SRCNN
+from srcnn.utils import files
 from srcnn.utils.checkpoint import load_checkpoint, load_weights, save_weights
 
 CPU = TrainingContext(torch.device("cpu"))
+
+
+def test_download_verifies_and_reuses_weights(tmp_path, monkeypatch):
+    """Fetch all scales from a local release and reuse a verified file offline."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(files, "RELEASE_URL", tmp_path.as_uri())
+    for scale in (2, 3, 4):
+        name = f"srcnn-x{scale}.pt"
+        payload = name.encode()
+        Path(tmp_path, name).write_bytes(payload)
+        monkeypatch.setitem(files.CHECKSUMS, name, hashlib.sha256(payload).hexdigest())
+    cli_main(["download", "all"])
+    for name in files.CHECKSUMS:
+        assert Path(files.PRETRAINED_DIR, name).read_bytes() == name.encode()
+    Path(tmp_path, "srcnn-x2.pt").unlink()
+    cli_main(["download", "srcnn-x2"])
+
+
+def test_download_preserves_existing_files_on_checksum_mismatch(tmp_path, monkeypatch):
+    """Reject corrupted downloads and leave a different local model untouched."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(files, "RELEASE_URL", tmp_path.as_uri())
+    target = Path(files.PRETRAINED_DIR, "srcnn-x2.pt")
+    Path(tmp_path, target.name).write_bytes(b"truncated")
+    with pytest.raises(ValueError, match="SHA-256"):
+        files.download_weights("srcnn-x2")
+    assert not target.exists()
+    Path(tmp_path, target.name).unlink()
+    target.write_bytes(b"local weights")
+    with pytest.raises(ValueError, match="SHA-256"):
+        files.download_weights("srcnn-x2")
+    assert target.read_bytes() == b"local weights"
 
 
 def test_weights_round_trip_and_reject_wrong_role(tmp_path):

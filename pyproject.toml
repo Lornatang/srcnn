@@ -56,7 +56,7 @@ dev = [
 include = ["srcnn", "srcnn.*"]
 
 [tool.setuptools.package-data]
-srcnn = ["configs/*.yaml"]
+srcnn = ["SHA256SUMS", "configs/*.yaml"]
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]]

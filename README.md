@@ -10,49 +10,44 @@ the upsampled chroma.
 ## Quick start
 
 Use Python 3.13 (recommended) or 3.12.
-Prediction requires a [standalone generator](#model-weights) for the desired scale.
-If you don't have weights, follow the [training steps](#train) after installation.
+Download the 2× generator and upscale the sample butterfly.
 
 ```bash
 git clone https://github.com/Lornatang/srcnn.git
 cd srcnn
 python -m pip install -e .
-```
-
-Put the 2× weights at `results/pretrained_models/srcnn-x2.pt` or point `--weights` to your file.
-
-```bash
-srcnn predict --weights results/pretrained_models/srcnn-x2.pt \
-  --input assets/butterfly_lr.png --output results/butterfly-x2.png
+srcnn download srcnn-x2
+srcnn predict --input assets/butterfly_lr.png --output results/butterfly-x2.png
 ```
 
 <table>
-<tr><th>Input</th><th>SRCNN 2×</th></tr>
+<tr><th>Input (252 × 252)</th><th>SRCNN 2× (504 × 504)</th></tr>
 <tr>
 <td><img src="assets/butterfly_lr.png" width="180" alt="Low-resolution butterfly"></td>
 <td><img src="assets/butterfly_sr.png" width="180" alt="Butterfly upscaled by SRCNN at 2×"></td>
 </tr>
 </table>
 
-SRCNN reads the scale from the weights. For large images, `--tile-size 128` adds 8 input pixels of context per side.
+Prediction defaults to the 2× generator. Pass `--weights` to select a different scale or a training export.
+For large images, `--tile-size 128` adds 8 input pixels of context per side.
 
 Prediction uses FP16 on CUDA and FP32 on CPU. Select a device with `--device cpu` or `--device cuda:1`.
 Use `--batch-size` to process same-sized images in a folder together.
 
 ## Model weights
 
-Use a separate generator for each scale. The paths below are local defaults for evaluation.
-For 3× or 4× prediction, pass the corresponding file to `--weights`.
+[Release v1.0.0][release] provides one standalone generator per scale.
+`srcnn download all` saves them in `results/pretrained_models/` and checks each file against the
+[SHA-256 manifest](srcnn/SHA256SUMS). It reuses verified files and stops on a mismatch without overwriting local weights.
 
-| Scale | Recipe | Weight file |
+| Scale | Recipe and download name | Weight file |
 | --- | --- | --- |
-| 2× | `srcnn-x2` | `results/pretrained_models/srcnn-x2.pt` |
-| 3× | `srcnn-x3` | `results/pretrained_models/srcnn-x3.pt` |
-| 4× | `srcnn-x4` | `results/pretrained_models/srcnn-x4.pt` |
+| 2× | `srcnn-x2` | [srcnn-x2.pt](https://github.com/Lornatang/srcnn/releases/download/v1.0.0/srcnn-x2.pt) |
+| 3× | `srcnn-x3` | [srcnn-x3.pt](https://github.com/Lornatang/srcnn/releases/download/v1.0.0/srcnn-x3.pt) |
+| 4× | `srcnn-x4` | [srcnn-x4.pt](https://github.com/Lornatang/srcnn/releases/download/v1.0.0/srcnn-x4.pt) |
 
-The [loader](srcnn/utils/checkpoint.py) expects a PyTorch dictionary with `kind="generator"`,
-`architecture` (`scale`, `channels` and `mapping_channels`) and `parameters` (the model state dictionary).
-Training exports `best.pt` and `generator.pt` in this format.
+The [loader](srcnn/utils/checkpoint.py) reads `kind="generator"`, `architecture` and `parameters`.
+Training exports `best.pt` and `generator.pt` in the same format.
 
 ## Datasets
 
@@ -68,32 +63,34 @@ You can also use [local snapshots](docs/experiments.md#local-snapshots).
 
 ## Evaluate
 
-Pass a [recipe name](srcnn/configs/) or a YAML path to `--config`. Use `--datasets` to select benchmarks
-and `--output` to save predictions by dataset.
+To reproduce the table below, download all three generators and evaluate each with its matching
+[recipe](srcnn/configs/).
 
 ```bash
 python -m pip install -e ".[data]"
-srcnn evaluate --config srcnn-x2
-srcnn evaluate --config srcnn-x2 --datasets Set14 BSD200 --output results/evaluation
+srcnn download all
+for model in srcnn-x2 srcnn-x3 srcnn-x4; do
+  srcnn evaluate --config "$model" --device cpu
+done
 ```
 
-Match the recipe to the generator scale. Use `--weights` to override the default file.
+Use `--weights` to score a training export, `--datasets` to select benchmarks and `--output` to save predictions.
 The evaluator uses FP32 and crops `scale` pixels from each edge before scoring BT.601 luminance.
 The overall mean gives each benchmark equal weight.
 
 ### Benchmark results
 
-**Paper results.** [Dong et al., Tables 2–4][paper-tables] report these scores for the 9-5-5 model
-trained on ImageNet. The bundled recipes use T91. Evaluate your own checkpoint to measure its performance.
+**Measured results.** Each [v1.0.0 generator][release] processed 219 image pairs from Set5 (5), Set14 (14)
+and BSD200 (200) at its own scale. Evaluation used full-image FP32 inference on CPU.
 
 Each cell shows **PSNR (dB) / SSIM**. Higher is better for both metrics.
 See the [evaluation protocol](docs/experiments.md#evaluation-protocol) for details.
 
 | Model | Scale | Set5 | Set14 | BSD200 |
 | --- | ---: | ---: | ---: | ---: |
-| SRCNN | 2× | 36.66 / 0.9542 | 32.45 / 0.9067 | 30.29 / 0.8977 |
-| SRCNN | 3× | 32.75 / 0.9090 | 29.30 / 0.8215 | 27.18 / 0.7971 |
-| SRCNN | 4× | 30.49 / 0.8628 | 27.50 / 0.7513 | 25.60 / 0.7184 |
+| SRCNN | 2× | 36.12 / 0.9520 | 32.16 / 0.9056 | 31.78 / 0.9014 |
+| SRCNN | 3× | 32.44 / 0.9065 | 29.11 / 0.8206 | 28.73 / 0.8083 |
+| SRCNN | 4× | 29.98 / 0.8553 | 27.28 / 0.7486 | 27.15 / 0.7357 |
 
 ## Train
 
@@ -176,4 +173,4 @@ if __name__ == "__main__":
 The project is distributed under the [Apache License 2.0](LICENSE).
 
 [paper]: https://arxiv.org/abs/1501.00092
-[paper-tables]: https://arxiv.org/pdf/1501.00092#page=10
+[release]: https://github.com/Lornatang/srcnn/releases/tag/v1.0.0
