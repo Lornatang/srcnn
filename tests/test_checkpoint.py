@@ -21,6 +21,7 @@ import torch
 
 from srcnn import train
 from srcnn.cli import main as cli_main
+from srcnn.config import Config
 from srcnn.engine.runtime import TrainingContext
 from srcnn.engine.trainer import Trainer
 from srcnn.models.networks import SRCNN
@@ -30,8 +31,13 @@ from srcnn.utils.checkpoint import load_checkpoint, load_weights, save_weights
 CPU = TrainingContext(torch.device("cpu"))
 
 
-def test_download_verifies_and_reuses_weights(tmp_path, monkeypatch):
-    """Fetch all scales from a local release and reuse a verified file offline."""
+def test_download_verifies_and_reuses_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fetch all scales from a local release and reuse a verified file offline.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+    """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(files, "RELEASE_URL", tmp_path.as_uri())
     for scale in (2, 3, 4):
@@ -46,8 +52,13 @@ def test_download_verifies_and_reuses_weights(tmp_path, monkeypatch):
     cli_main(["download", "srcnn-x2"])
 
 
-def test_download_preserves_existing_files_on_checksum_mismatch(tmp_path, monkeypatch):
-    """Reject corrupted downloads and leave a different local model untouched."""
+def test_download_preserves_existing_files_on_checksum_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject corrupted downloads and leave a different local model untouched.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+    """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(files, "RELEASE_URL", tmp_path.as_uri())
     target = Path(files.PRETRAINED_DIR, "srcnn-x2.pt")
@@ -62,8 +73,12 @@ def test_download_preserves_existing_files_on_checksum_mismatch(tmp_path, monkey
     assert target.read_bytes() == b"local weights"
 
 
-def test_weights_round_trip_and_reject_wrong_role(tmp_path):
-    """Round-trip standalone weights and reject a mismatched role."""
+def test_weights_round_trip_and_reject_wrong_role(tmp_path: Path) -> None:
+    """Round-trip standalone weights and reject a mismatched role.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     model = SRCNN(4, 8, 4).eval()
     path = Path(tmp_path, "net.pt")
     save_weights(path, model)
@@ -79,8 +94,13 @@ def test_weights_round_trip_and_reject_wrong_role(tmp_path):
         load_weights(path, "discriminator")
 
 
-def test_checkpoint_freezes_state_before_async_write(tmp_path, sample_config):
-    """Freeze checkpoint state before the background writer runs."""
+def test_checkpoint_freezes_state_before_async_write(tmp_path: Path, sample_config: Config) -> None:
+    """Freeze checkpoint state before the background writer runs.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        sample_config (Config): Small training recipe with local test data.
+    """
     trainer = Trainer(sample_config, CPU)
     lr, gt = torch.rand(1, 3, 6, 6), torch.rand(1, 3, 12, 12)
     trainer.train_batch(lr, gt)
@@ -108,8 +128,13 @@ def test_checkpoint_freezes_state_before_async_write(tmp_path, sample_config):
     torch.testing.assert_close(torch.rand(2), sample[1])
 
 
-def test_checkpoint_rejects_inconsistent_history(sample_config, tmp_path):
-    """Reject mismatched settings, row counts and selection history."""
+def test_checkpoint_rejects_inconsistent_history(sample_config: Config, tmp_path: Path) -> None:
+    """Reject mismatched settings, row counts and selection history.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     path = Path(train(sample_config, output=tmp_path, device="cpu"), "last.pt")
     snapshot = torch.load(path, weights_only=True)
     settings = snapshot["settings"]
@@ -124,8 +149,13 @@ def test_checkpoint_rejects_inconsistent_history(sample_config, tmp_path):
             load_checkpoint(path, components, settings, rank=0)
 
 
-def test_checkpoint_tracks_best_psnr_and_ssim(sample_config, tmp_path):
-    """Track best PSNR and SSIM generators independently."""
+def test_checkpoint_tracks_best_psnr_and_ssim(sample_config: Config, tmp_path: Path) -> None:
+    """Track best PSNR and SSIM generators independently.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     trainer = Trainer(sample_config, CPU)
     from concurrent.futures import ThreadPoolExecutor
 

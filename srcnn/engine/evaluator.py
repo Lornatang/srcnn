@@ -30,6 +30,50 @@ from srcnn.utils.image import bicubic_upsample, replace_luma, rgb_to_y, save_ima
 from .runtime import resolve_device
 
 
+def evaluate(
+    config: Config | str | Path,
+    weights: str | Path | None = None,
+    device: str = "auto",
+    output: str | Path | None = None,
+    *,
+    datasets: list[str] | None = None,
+) -> EvaluationResult:
+    """Evaluate a standalone generator on stored benchmark pairs.
+
+    Args:
+        config (Config | str | Path): Validated recipe or path to a YAML file.
+        weights (str | Path | None): Generator weights. Defaults to the
+            local file named after the recipe in the pretrained model directory.
+        device (str): CPU, CUDA device or automatic device selection.
+        output (str | Path | None): Directory for reconstructed images,
+            grouped by benchmark name.
+        datasets (list[str] | None): Configured names, Hub IDs or local
+            snapshots. Defaults to all benchmarks in the recipe.
+
+    Returns:
+        EvaluationResult: Image counts, quality scores and equally weighted benchmark means.
+
+    Raises:
+        FileNotFoundError: If the requested weights or local split cannot be found.
+        ValueError: If the generator scale differs from the recipe or a benchmark
+            fails validation.
+    """
+    recipe = load_config(config)
+    if datasets is not None:
+        sources = {src.name: src for src in recipe.evaluation.benchmarks}
+        sources.update({src.dataset: src for src in recipe.evaluation.benchmarks})
+        selected = tuple(sources.get(name) or BenchmarkSource(name) for name in datasets)
+        recipe = replace(recipe, evaluation=replace(recipe.evaluation, benchmarks=selected))
+    target = resolve_device(device)
+    model = load_weights(Path(weights) if weights else Path(PRETRAINED_DIR, f"{recipe.name}.pt"))
+    if model.architecture["scale"] != recipe.model.scale:
+        raise ValueError("Generator and evaluation scale differ")
+    if target.type == "cuda":
+        model = model.to(memory_format=torch.channels_last)
+    loaders = {src.name: DataLoader(BenchmarkDataset(src, recipe.model.scale), batch_size=1) for src in recipe.evaluation.benchmarks}
+    return evaluate_batches(model.to(target), loaders, recipe, device=target, output=Path(output) if output else None)
+
+
 @torch.inference_mode()
 def evaluate_batches(
     model: nn.Module,
@@ -49,8 +93,8 @@ def evaluate_batches(
         loaders (Mapping[str, Iterable[dict]]): Named batches of LR inputs, GT targets and filenames.
         config (Config): Recipe specifying the scale, border crop and luminance policy.
         device (torch.device): Device for the image batches and score accumulators.
-        output (Path | None, optional): Parent directory for per-dataset predictions.
-        distributed (bool, optional): Sum each benchmark's scores and counts across disjoint rank partitions.
+        output (Path | None): Parent directory for per-dataset predictions.
+        distributed (bool): Sum each benchmark's scores and counts across disjoint rank partitions.
 
     Returns:
         EvaluationResult: Per-dataset counts and scores plus the mean of each metric.
@@ -98,47 +142,3 @@ def evaluate_batches(
         datasets[name] = dict(zip(metrics, (totals[:-1] / count).tolist(), strict=True), num_images=count)
     mean = {key: fmean(scores[key] for scores in datasets.values()) for key in metrics}
     return {"datasets": datasets, "mean": mean}
-
-
-def evaluate(
-    config: Config | str | Path,
-    weights: str | Path | None = None,
-    device: str = "auto",
-    output: str | Path | None = None,
-    *,
-    datasets: list[str] | None = None,
-) -> EvaluationResult:
-    """Evaluate a standalone generator on stored benchmark pairs.
-
-    Args:
-        config (Config | str | Path): Validated recipe or path to a YAML file.
-        weights (str | Path | None, optional): Generator weights. Defaults to the
-            local file named after the recipe in the pretrained model directory.
-        device (str, optional): CPU, CUDA device or automatic device selection.
-        output (str | Path | None, optional): Directory for reconstructed images,
-            grouped by benchmark name.
-        datasets (list[str] | None, optional): Configured names, Hub IDs or local
-            snapshots. Defaults to all benchmarks in the recipe.
-
-    Returns:
-        EvaluationResult: Image counts, quality scores and equally weighted benchmark means.
-
-    Raises:
-        FileNotFoundError: If the requested weights or local split cannot be found.
-        ValueError: If the generator scale differs from the recipe or a benchmark
-            fails validation.
-    """
-    recipe = load_config(config)
-    if datasets is not None:
-        sources = {src.name: src for src in recipe.evaluation.benchmarks}
-        sources.update({src.dataset: src for src in recipe.evaluation.benchmarks})
-        selected = tuple(sources.get(name) or BenchmarkSource(name) for name in datasets)
-        recipe = replace(recipe, evaluation=replace(recipe.evaluation, benchmarks=selected))
-    target = resolve_device(device)
-    model = load_weights(Path(weights) if weights else Path(PRETRAINED_DIR, f"{recipe.name}.pt"))
-    if model.architecture["scale"] != recipe.model.scale:
-        raise ValueError("Generator and evaluation scale differ")
-    if target.type == "cuda":
-        model = model.to(memory_format=torch.channels_last)
-    loaders = {src.name: DataLoader(BenchmarkDataset(src, recipe.model.scale), batch_size=1) for src in recipe.evaluation.benchmarks}
-    return evaluate_batches(model.to(target), loaders, recipe, target, Path(output) if output else None)

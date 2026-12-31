@@ -20,12 +20,17 @@ import pytest
 import torch
 from conftest import encode_image, make_image_pair, write_shard
 
-from srcnn.config import BenchmarkSource, DatasetSource, EvaluationConfig
+from srcnn.config import BenchmarkSource, Config, DatasetSource, EvaluationConfig
 from srcnn.data.dataset import BenchmarkDataset, TrainingDataset, build_training_data
 
 
-def test_snapshot_pins_revision_and_uses_selected_split(tmp_path, monkeypatch):
-    """Pin the requested Hub revision and read only the selected split."""
+def test_snapshot_pins_revision_and_uses_selected_split(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the requested Hub revision and read only the selected split.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+    """
     write_shard(tmp_path, [make_image_pair("a.png")], "test-00000-of-00002.parquet")
     write_shard(tmp_path, [make_image_pair("b.png")], "test-00001-of-00002.parquet")
     write_shard(tmp_path, [make_image_pair("ignore.png")], "train-00000-of-00001.parquet")
@@ -41,16 +46,26 @@ def test_snapshot_pins_revision_and_uses_selected_split(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("file", ["test-00000-of-00002.parquet", "test-00001-of-00001.parquet", "test-bad.parquet"])
-def test_dataset_rejects_incomplete_or_malformed_shards(tmp_path, file):
-    """Reject incomplete, misnumbered or malformed Parquet shards."""
+def test_dataset_rejects_incomplete_or_malformed_shards(tmp_path: Path, file: str) -> None:
+    """Reject incomplete, misnumbered or malformed Parquet shards.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        file (str): Parquet shard filename.
+    """
     write_shard(tmp_path, [make_image_pair()], file)
     with pytest.raises(ValueError, match="shard"):
         BenchmarkDataset(BenchmarkSource(str(tmp_path)), 2)
 
 
 @pytest.mark.parametrize("expected_count", [1, 3])
-def test_benchmark_dataset_requires_expected_pair_count(tmp_path, expected_count):
-    """Reject benchmark pair counts that differ from the recipe."""
+def test_benchmark_dataset_requires_expected_pair_count(tmp_path: Path, expected_count: int) -> None:
+    """Reject benchmark pair counts that differ from the recipe.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        expected_count (int): Expected number of image pairs.
+    """
     write_shard(tmp_path, [make_image_pair("a.png"), make_image_pair("b.png")])
     source = BenchmarkSource(str(tmp_path), expected_count=expected_count)
     with pytest.raises(ValueError, match=f"expected {expected_count} pairs, found 2"):
@@ -69,15 +84,25 @@ def test_benchmark_dataset_requires_expected_pair_count(tmp_path, expected_count
         ({"lr": encode_image(np.zeros((11, 12, 3), np.uint8))}, "size mismatch"),
     ],
 )
-def test_benchmark_dataset_rejects_invalid_pairs(tmp_path, changes, message):
-    """Reject malformed benchmark metadata and mismatched pair sizes."""
+def test_benchmark_dataset_rejects_invalid_pairs(tmp_path: Path, changes: dict, message: str) -> None:
+    """Reject malformed benchmark metadata and mismatched pair sizes.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        changes (dict): Changes to the test configuration.
+        message (str): Expected error message.
+    """
     write_shard(tmp_path, [make_image_pair() | changes])
     with pytest.raises(ValueError, match=message):
         BenchmarkDataset(BenchmarkSource(str(tmp_path)), 2)[0]
 
 
-def test_dataset_rejects_missing_columns_and_splits(tmp_path):
-    """Report missing columns and unavailable split shards clearly."""
+def test_dataset_rejects_missing_columns_and_splits(tmp_path: Path) -> None:
+    """Report missing columns and unavailable split shards clearly.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     row = make_image_pair()
     del row["degradation"]
     write_shard(tmp_path, [row])
@@ -87,23 +112,35 @@ def test_dataset_rejects_missing_columns_and_splits(tmp_path):
         BenchmarkDataset(BenchmarkSource(str(tmp_path), "train"), 2)
 
 
-def test_benchmark_dataset_uses_recipe_constraints(tmp_path):
-    """Apply configured degradation and pair-count constraints."""
+def test_benchmark_dataset_uses_recipe_constraints(tmp_path: Path) -> None:
+    """Apply configured degradation and pair-count constraints.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     root = Path(tmp_path, "Paired")
     write_shard(root, [make_image_pair() | {"degradation": "real"}])
     source = BenchmarkSource(str(root), degradation="real", expected_count=1)
     assert len(BenchmarkDataset(source, 2)) == 1
 
 
-def test_benchmark_dataset_rejects_duplicate_filenames(tmp_path):
-    """Reject benchmark filenames that differ only by case."""
+def test_benchmark_dataset_rejects_duplicate_filenames(tmp_path: Path) -> None:
+    """Reject benchmark filenames that differ only by case.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     write_shard(tmp_path, [make_image_pair("a.png"), make_image_pair("A.png")])
     with pytest.raises(ValueError, match="Duplicate"):
         BenchmarkDataset(BenchmarkSource(str(tmp_path)), 2)
 
 
-def test_benchmark_dataset_reads_stored_pairs_at_requested_scale(tmp_path):
-    """Select stored pairs for the requested scale without resampling."""
+def test_benchmark_dataset_reads_stored_pairs_at_requested_scale(tmp_path: Path) -> None:
+    """Select stored pairs for the requested scale without resampling.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     rows = [make_image_pair(scale=2), make_image_pair(scale=4, value=255) | {"gt": encode_image(np.zeros((128, 160, 3), np.uint8))}]
     write_shard(tmp_path, rows)
     data = BenchmarkDataset(BenchmarkSource(str(tmp_path)), 4)
@@ -113,8 +150,13 @@ def test_benchmark_dataset_reads_stored_pairs_at_requested_scale(tmp_path):
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_benchmark_dataset_selects_each_scale(tmp_path, scale):
-    """Select each requested benchmark scale with matching dimensions."""
+def test_benchmark_dataset_selects_each_scale(tmp_path: Path, scale: int) -> None:
+    """Select each requested benchmark scale with matching dimensions.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        scale (int): Upscaling factor under test.
+    """
     write_shard(tmp_path, [make_image_pair(scale=value, value=value) for value in (2, 3, 4)])
     data = BenchmarkDataset(BenchmarkSource(str(tmp_path)), scale)
     sample = data[0]
@@ -122,14 +164,22 @@ def test_benchmark_dataset_selects_each_scale(tmp_path, scale):
     assert sample["lr"].shape == (3, 32, 40)
 
 
-def test_training_dataset_requires_one_global_batch(sample_config):
-    """Reject training splits smaller than one global batch."""
+def test_training_dataset_requires_one_global_batch(sample_config: Config) -> None:
+    """Reject training splits smaller than one global batch.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     with pytest.raises(ValueError, match="global batch"):
         TrainingDataset(replace(sample_config, data=replace(sample_config.data, batch_size=4)))
 
 
-def test_training_data_uses_all_originals_and_stored_validation_pairs(sample_config):
-    """Use all training originals and cached stored validation pairs."""
+def test_training_data_uses_all_originals_and_stored_validation_pairs(sample_config: Config) -> None:
+    """Use all training originals and cached stored validation pairs.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     pair = make_image_pair(value=0) | {"lr": make_image_pair(value=255)["lr"]}
     write_shard(Path(sample_config.evaluation.benchmarks[0].dataset), [pair])
     train, val, metadata = build_training_data(sample_config, torch.device("cpu"))
@@ -147,8 +197,13 @@ def test_training_data_uses_all_originals_and_stored_validation_pairs(sample_con
     torch.testing.assert_close(train.dataset[0]["gt"], initial)
 
 
-def test_validation_batches_group_by_shape_and_rank(sample_config, tmp_path):
-    """Group cached validation batches by shape and partition them by rank."""
+def test_validation_batches_group_by_shape_and_rank(sample_config: Config, tmp_path: Path) -> None:
+    """Group cached validation batches by shape and partition them by rank.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     rows = [make_image_pair(f"{i}.png") for i in range(7)]
     for pair in rows[::2]:
         pair["lr"] = encode_image(np.zeros((36, 40, 3), np.uint8))
@@ -156,9 +211,7 @@ def test_validation_batches_group_by_shape_and_rank(sample_config, tmp_path):
     root = Path(tmp_path, "B")
     write_shard(root, rows)
     cfg = replace(
-        sample_config,
-        data=replace(sample_config.data, validation_batch_size=2),
-        evaluation=EvaluationConfig((BenchmarkSource(str(root)),)),
+        sample_config, data=replace(sample_config.data, validation_batch_size=2), evaluation=EvaluationConfig((BenchmarkSource(str(root)),))
     )
     device = torch.device("cpu")
     _, batches, metadata = build_training_data(cfg, device)
@@ -172,8 +225,12 @@ def test_validation_batches_group_by_shape_and_rank(sample_config, tmp_path):
     assert sorted(validation) == [row["filename"] for row in rows]
 
 
-def test_training_partitions_global_batch_across_ranks(sample_config):
-    """Split the global training batch across ranks and reject uneven sizes."""
+def test_training_partitions_global_batch_across_ranks(sample_config: Config) -> None:
+    """Split the global training batch across ranks and reject uneven sizes.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     device = torch.device("cpu")
     full, _, _ = build_training_data(sample_config, device)
     originals = []
@@ -186,16 +243,24 @@ def test_training_partitions_global_batch_across_ranks(sample_config):
         build_training_data(sample_config, device, world_size=3)
 
 
-def test_training_batches_contain_uint8_crops(sample_config):
-    """Keep training crops as uint8 batches without LR tensors."""
+def test_training_batches_contain_uint8_crops(sample_config: Config) -> None:
+    """Keep training crops as uint8 batches without LR tensors.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     train, _, _ = build_training_data(sample_config, torch.device("cpu"))
     batch = next(iter(train))
     assert batch["gt"].shape == (2, 3, 12, 12)
     assert batch["gt"].dtype == torch.uint8 and "lr" not in batch
 
 
-def test_stride_training_dataset_extracts_aligned_subimages(sample_config):
-    """Index deterministic stride-aligned 33x33 sub-images for training."""
+def test_stride_training_dataset_extracts_aligned_subimages(sample_config: Config) -> None:
+    """Index deterministic stride-aligned 33x33 sub-images for training.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     cfg = replace(sample_config, data=replace(sample_config.data, patch_stride=10))
     dataset = TrainingDataset(cfg)
     per_image = ((105 - 12) // 10 + 1) * ((129 - 12) // 10 + 1)
@@ -212,8 +277,13 @@ def test_stride_training_dataset_extracts_aligned_subimages(sample_config):
         TrainingDataset(replace(cfg, data=replace(cfg.data, batch_size=400)))
 
 
-def test_stride_training_dataset_rejects_undersized_images(sample_config, tmp_path):
-    """Reject stride extraction when no source image fits one patch."""
+def test_stride_training_dataset_rejects_undersized_images(sample_config: Config, tmp_path: Path) -> None:
+    """Reject stride extraction when no source image fits one patch.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     root = Path(tmp_path, "small")
     write_shard(root, [{"filename": "small.png", "image": encode_image(np.zeros((20, 20, 3), np.uint8))}], "validation-00000-of-00001.parquet")
     cfg = replace(

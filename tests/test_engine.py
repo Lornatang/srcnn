@@ -28,6 +28,7 @@ from torch import nn
 
 from srcnn import Predictor, evaluate, load_config, train
 from srcnn.cli import main as cli_main
+from srcnn.config import Config
 from srcnn.engine.runtime import TrainingContext
 from srcnn.engine.trainer import Trainer
 from srcnn.models.networks import SRCNN
@@ -36,8 +37,13 @@ from srcnn.utils.checkpoint import load_weights, save_weights
 CPU = TrainingContext(torch.device("cpu"))
 
 
-def test_initial_weights_require_matching_architecture(sample_config, tmp_path):
-    """Load matching initial weights and reject architecture mismatches."""
+def test_initial_weights_require_matching_architecture(sample_config: Config, tmp_path: Path) -> None:
+    """Load matching initial weights and reject architecture mismatches.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     path = Path(tmp_path, "initial.pt")
     model = SRCNN(2, 4, 2)
     save_weights(path, model)
@@ -49,8 +55,12 @@ def test_initial_weights_require_matching_architecture(sample_config, tmp_path):
         Trainer(wrong, CPU)
 
 
-def test_training_loss_uses_central_valid_region(sample_config):
-    """Compute MSE only over the central 17x17 valid response."""
+def test_training_loss_uses_central_valid_region(sample_config: Config) -> None:
+    """Compute MSE only over the central 17x17 valid response.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     trainer = Trainer(sample_config, CPU)
     lr = torch.rand(1, 3, 33, 33)
     gt = torch.rand(1, 3, 33, 33)
@@ -62,15 +72,25 @@ def test_training_loss_uses_central_valid_region(sample_config):
     torch.testing.assert_close(losses["generator"], expected)
 
 
-def test_training_runs_with_paper_subimage_size_for_scale_two(sample_config, tmp_path):
-    """Train with a 33x33 sub-image at an even upscaling factor."""
+def test_training_runs_with_paper_subimage_size_for_scale_two(sample_config: Config, tmp_path: Path) -> None:
+    """Train with a 33x33 sub-image at an even upscaling factor.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     cfg = replace(sample_config, data=replace(sample_config.data, patch_size=33))
     run = train(cfg, device="cpu", output=tmp_path)
     assert Path(run, "last.pt").is_file()
 
 
-def test_trainer_counts_only_successful_updates(sample_config, monkeypatch):
-    """Count only optimizer steps that actually update the generator."""
+def test_trainer_counts_only_successful_updates(sample_config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count only optimizer steps that actually update the generator.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+    """
     trainer = Trainer(sample_config, CPU)
     monkeypatch.setattr(trainer.scaler, "step", lambda *args: None)
     trainer.train_batch(torch.randn(1, 3, 6, 6), torch.zeros(1, 3, 12, 12))
@@ -78,8 +98,13 @@ def test_trainer_counts_only_successful_updates(sample_config, monkeypatch):
     assert not trainer.updated_optimizers and trainer.ema.n_averaged == 0
 
 
-def test_training_resumes_from_epoch_checkpoint(sample_config, tmp_path):
-    """Restore metrics, history and weights when resuming an epoch."""
+def test_training_resumes_from_epoch_checkpoint(sample_config: Config, tmp_path: Path) -> None:
+    """Restore metrics, history and weights when resuming an epoch.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     cfg = sample_config
     run = train(cfg, device="cpu", output=tmp_path)
     first = torch.load(Path(run, "last.pt"), weights_only=True)
@@ -121,8 +146,13 @@ def test_training_resumes_from_epoch_checkpoint(sample_config, tmp_path):
     assert any(not torch.equal(value, first["states"]["generator"][name]) for name, value in last["states"]["generator"].items() if "weight" in name)
 
 
-def test_training_applies_and_resumes_learning_rate_milestones(sample_config, tmp_path):
-    """Apply MultiStepLR decay and restore it on resume."""
+def test_training_applies_and_resumes_learning_rate_milestones(sample_config: Config, tmp_path: Path) -> None:
+    """Apply MultiStepLR decay and restore it on resume.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     cfg = replace(sample_config, optimizer=replace(sample_config.optimizer, milestones=(1,), gamma=0.1))
     run = train(cfg, device="cpu", output=tmp_path)
     state = torch.load(Path(run, "last.pt"), weights_only=True)["states"]
@@ -137,8 +167,13 @@ def test_training_applies_and_resumes_learning_rate_milestones(sample_config, tm
     assert last["generator_optimizer"]["param_groups"][2]["lr"] == pytest.approx(1e-6)
 
 
-def test_invalid_resume_preserves_artifacts(sample_config, tmp_path):
-    """Reject a completed resume without changing run artifacts."""
+def test_invalid_resume_preserves_artifacts(sample_config: Config, tmp_path: Path) -> None:
+    """Reject a completed resume without changing run artifacts.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     run = train(sample_config, output=tmp_path, device="cpu")
     checkpoint = Path(run, "last.pt")
     Path(run, "best.pt").unlink()
@@ -149,8 +184,14 @@ def test_invalid_resume_preserves_artifacts(sample_config, tmp_path):
     assert {file: file.read_bytes() for file in Path(run).rglob("*") if file.is_file()} == before
 
 
-def test_resume_repairs_interrupted_epoch(sample_config, tmp_path, monkeypatch):
-    """Repair best weights and CSV from the last committed checkpoint."""
+def test_resume_repairs_interrupted_epoch(sample_config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repair best weights and CSV from the last committed checkpoint.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+    """
     run = train(sample_config, device="cpu", output=tmp_path)
     best = Path(run, "best.pt")
     original = load_weights(best).state_dict()
@@ -159,8 +200,13 @@ def test_resume_repairs_interrupted_epoch(sample_config, tmp_path, monkeypatch):
     extended = replace(sample_config, train=replace(sample_config.train, epochs=2))
     save = torch.save
 
-    def fail_checkpoint(payload, destination):
-        """Raise while writing a simulated partial training checkpoint."""
+    def fail_checkpoint(payload: dict, destination: Path) -> None:
+        """Raise while writing a simulated partial training checkpoint.
+
+        Args:
+            payload (dict): Checkpoint contents to write.
+            destination (Path): Path to the staged checkpoint.
+        """
         if "progress" in payload:
             destination.write_bytes(b"incomplete")
             raise OSError("disk full")
@@ -183,8 +229,14 @@ def test_resume_repairs_interrupted_epoch(sample_config, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("workers", [0, 1])
-def test_resumed_training_matches_continuous_run(sample_config, tmp_path, workers):
-    """Match uninterrupted training after changing worker count on resume."""
+def test_resumed_training_matches_continuous_run(sample_config: Config, tmp_path: Path, workers: int) -> None:
+    """Match uninterrupted training after changing worker count on resume.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+        workers (int): Number of data loader workers.
+    """
     sample_config = replace(sample_config, data=replace(sample_config.data, workers=workers))
     two = replace(sample_config, train=replace(sample_config.train, epochs=2))
     continuous = train(two, output=tmp_path, device="cpu")
@@ -198,8 +250,14 @@ def test_resumed_training_matches_continuous_run(sample_config, tmp_path, worker
 
 
 @pytest.mark.parametrize("buffers", [False, True])
-def test_trainer_exports_ema_generator(sample_config, tmp_path, buffers):
-    """Export EMA parameters with and without averaged buffers."""
+def test_trainer_exports_ema_generator(sample_config: Config, tmp_path: Path, buffers: bool) -> None:
+    """Export EMA parameters with and without averaged buffers.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+        buffers (bool): Whether to include buffers in the moving average.
+    """
     cfg = replace(
         sample_config,
         data=replace(sample_config.data, batch_size=1),
@@ -213,8 +271,13 @@ def test_trainer_exports_ema_generator(sample_config, tmp_path, buffers):
     assert any(not torch.equal(value, states["generator"][key]) for key, value in exported.items() if "weight" in key)
 
 
-def test_evaluation_selects_benchmarks_and_averages_scores(sample_config, tmp_path):
-    """Select benchmarks, save predictions and average dataset scores equally."""
+def test_evaluation_selects_benchmarks_and_averages_scores(sample_config: Config, tmp_path: Path) -> None:
+    """Select benchmarks, save predictions and average dataset scores equally.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+    """
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(2, 4, 2))
     scores = evaluate(sample_config, path, device="cpu", output=Path(tmp_path, "images"))
@@ -229,8 +292,12 @@ def test_evaluation_selects_benchmarks_and_averages_scores(sample_config, tmp_pa
         evaluate(replace(sample_config, model=replace(sample_config.model, scale=4)), path, device="cpu")
 
 
-def test_prediction_clips_and_rounds_output_pixels(tmp_path):
-    """Clip output luminance and round reconstructed pixels to uint8."""
+def test_prediction_clips_and_rounds_output_pixels(tmp_path: Path) -> None:
+    """Clip output luminance and round reconstructed pixels to uint8.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     model = SRCNN(2, 4, 2)
     path = Path(tmp_path, "net.pt")
     with torch.no_grad():
@@ -244,8 +311,13 @@ def test_prediction_clips_and_rounds_output_pixels(tmp_path):
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_predictor_preserves_pixels_after_tiling(tmp_path, scale):
-    """Match tiled prediction with full-image prediction within one level."""
+def test_predictor_preserves_pixels_after_tiling(tmp_path: Path, scale: int) -> None:
+    """Match tiled prediction with full-image prediction within one level.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        scale (int): Upscaling factor under test.
+    """
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(scale, 4, 2))
     image = np.random.default_rng(0).integers(0, 256, (39, 51, 3), dtype=np.uint8)
@@ -265,8 +337,13 @@ def test_predictor_preserves_pixels_after_tiling(tmp_path, scale):
     np.testing.assert_array_equal(cv2.imread(str(output)), full)
 
 
-def test_predictor_batches_mixed_sizes(tmp_path, monkeypatch):
-    """Batch only equal-sized folder images and write all outputs."""
+def test_predictor_batches_mixed_sizes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Batch only equal-sized folder images and write all outputs.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+    """
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(2, 4, 2))
     source = Path(tmp_path, "images")
@@ -282,8 +359,12 @@ def test_predictor_batches_mixed_sizes(tmp_path, monkeypatch):
     assert len(list(output.glob("*.png"))) == 3
 
 
-def test_predictor_rejects_invalid_settings(tmp_path):
-    """Reject invalid batch, tile and overlap settings."""
+def test_predictor_rejects_invalid_settings(tmp_path: Path) -> None:
+    """Reject invalid batch, tile and overlap settings.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     path = Path(tmp_path, "net.pt")
     save_weights(path, SRCNN(2, 4, 2))
     with pytest.raises(ValueError):
@@ -294,8 +375,12 @@ def test_predictor_rejects_invalid_settings(tmp_path):
         Predictor(path, device="cpu", tile_overlap=2)
 
 
-def test_small_model_overfits_one_pair(sample_config):
-    """Reduce reconstruction loss when overfitting one synthetic pair."""
+def test_small_model_overfits_one_pair(sample_config: Config) -> None:
+    """Reduce reconstruction loss when overfitting one synthetic pair.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     torch.manual_seed(7)
     cfg = replace(sample_config, optimizer=replace(sample_config.optimizer, lr=0.02))
     trainer = Trainer(cfg, CPU)
@@ -305,14 +390,23 @@ def test_small_model_overfits_one_pair(sample_config):
     assert losses[-1] < losses[0] * 0.5
 
 
-def test_cli_import_does_not_load_torch():
+def test_cli_import_does_not_load_torch() -> None:
     """Import the CLI without loading PyTorch."""
     result = check_output([sys.executable, "-c", "import sys; import srcnn.cli; print('torch' in sys.modules)"], text=True)
     assert result.strip() == "False"
 
 
-def test_cli_runs_training_evaluation_and_prediction(sample_config, tmp_path, monkeypatch, capsys):
-    """Exercise training, evaluation and tiled prediction through the CLI."""
+def test_cli_runs_training_evaluation_and_prediction(
+    sample_config: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exercise training, evaluation and tiled prediction through the CLI.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+        tmp_path (Path): Temporary directory for this test.
+        monkeypatch (pytest.MonkeyPatch): Pytest fixture for replacing dependencies.
+        capsys (pytest.CaptureFixture[str]): Captured command output.
+    """
     monkeypatch.chdir(tmp_path)
     recipe_path = Path(tmp_path, "small.yaml")
     recipe_path.write_text(yaml.safe_dump(asdict(sample_config)))

@@ -35,9 +35,9 @@ class SRCNN(nn.Module):
         """Build the three SRCNN convolution layers.
 
         Args:
-            scale (int, optional): Upscaling factor handled by the image pipeline. Defaults to 2.
-            channels (int, optional): Feature width after the first convolution. Defaults to 64.
-            mapping_channels (int, optional): Feature width after the second convolution. Defaults to 32.
+            scale (int): Upscaling factor handled by the image pipeline. Defaults to 2.
+            channels (int): Feature width after the first convolution. Defaults to 64.
+            mapping_channels (int): Feature width after the second convolution. Defaults to 32.
 
         Raises:
             ValueError: If the scale or a channel width is invalid.
@@ -49,11 +49,11 @@ class SRCNN(nn.Module):
         self.architecture = dict(scale=scale, channels=channels, mapping_channels=mapping_channels)
         self.receptive_field_radius = 8
         # Feature extraction layer.
-        self.features = nn.Sequential(nn.Conv2d(1, channels, (9, 9), (1, 1), (4, 4)), nn.ReLU(True))
+        self.features = nn.Sequential(nn.Conv2d(1, channels, (9, 9), stride=(1, 1), padding=(4, 4)), nn.ReLU(True))
         # Non-linear mapping layer.
-        self.map = nn.Sequential(nn.Conv2d(channels, mapping_channels, (5, 5), (1, 1), (2, 2)), nn.ReLU(True))
+        self.map = nn.Sequential(nn.Conv2d(channels, mapping_channels, (5, 5), stride=(1, 1), padding=(2, 2)), nn.ReLU(True))
         # Rebuild the high-resolution luminance patch.
-        self.reconstruction = nn.Conv2d(mapping_channels, 1, (5, 5), (1, 1), (2, 2))
+        self.reconstruction = nn.Conv2d(mapping_channels, 1, (5, 5), stride=(1, 1), padding=(2, 2))
         self._initialize_weights()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

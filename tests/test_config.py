@@ -35,8 +35,13 @@ BENCHMARK = BenchmarkSource("org/test")
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_config_round_trips_published_recipes(scale, tmp_path):
-    """Round-trip each published recipe through YAML with paper defaults."""
+def test_config_round_trips_published_recipes(scale: int, tmp_path: Path) -> None:
+    """Round-trip each published recipe through YAML with paper defaults.
+
+    Args:
+        scale (int): Upscaling factor under test.
+        tmp_path (Path): Temporary directory for this test.
+    """
     config = load_config(f"srcnn-x{scale}")
     assert config.name == f"srcnn-x{scale}"
     assert config.model.scale == scale and config.model.channels == 64 and config.model.mapping_channels == 32
@@ -48,7 +53,7 @@ def test_config_round_trips_published_recipes(scale, tmp_path):
     assert all(src.degradation == "bicubic" for src in config.evaluation.benchmarks)
     assert [source.name for source in config.evaluation.benchmarks] == ["Set5", "Set14", "BSD200"]
     assert all(src.split == "test" and src.revision for src in config.evaluation.benchmarks)
-    assert config.optimizer == OptimizerConfig(1e-4, 0.9, 0.0, False, 0.1)
+    assert config.optimizer == OptimizerConfig(1e-4, 0.9, 0.0, nesterov=False, reconstruction_lr_scale=0.1)
     assert config.optimizer.milestones == () and config.optimizer.gamma == 0.1
     assert config.loss == LossConfig(1.0)
     assert config.train.ema_decay is None and not config.train.ema_buffers
@@ -105,20 +110,25 @@ def test_config_round_trips_published_recipes(scale, tmp_path):
         (EvaluationConfig, {"benchmarks": (BENCHMARK,), "y_only": 1}),
     ],
 )
-def test_config_section_rejects_invalid_values(section, values):
-    """Reject invalid field values at configuration-section construction."""
+def test_config_section_rejects_invalid_values(section: type, values: dict) -> None:
+    """Reject invalid field values at configuration-section construction.
+
+    Args:
+        section (type): Configuration class to validate.
+        values (dict): Invalid configuration arguments.
+    """
     with pytest.raises(ValueError):
         section(**values)
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_config_allows_paper_size_patch_for_every_scale(scale):
-    """Allow the paper's 33-pixel sub-image for every supported scale."""
-    config = Config(
-        data=DataConfig(TRAIN, patch_size=33),
-        evaluation=EvaluationConfig((BENCHMARK,)),
-        model=ModelConfig(scale=scale),
-    )
+def test_config_allows_paper_size_patch_for_every_scale(scale: int) -> None:
+    """Allow the paper's 33-pixel sub-image for every supported scale.
+
+    Args:
+        scale (int): Upscaling factor under test.
+    """
+    config = Config(data=DataConfig(TRAIN, patch_size=33), evaluation=EvaluationConfig((BENCHMARK,)), model=ModelConfig(scale=scale))
     assert config.data.patch_size == 33 and config.model.scale == scale
 
 
@@ -135,8 +145,13 @@ def test_config_allows_paper_size_patch_for_every_scale(scale):
         "evaluation: {}",
     ],
 )
-def test_load_config_rejects_invalid_yaml(tmp_path, bad):
-    """Wrap malformed recipe fields and unknown keys as ValueError."""
+def test_load_config_rejects_invalid_yaml(tmp_path: Path, bad: str) -> None:
+    """Wrap malformed recipe fields and unknown keys as ValueError.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+        bad (str): Invalid YAML content.
+    """
     path = Path(tmp_path, "bad.yaml")
     values = asdict(load_config("srcnn-x2"))
     values.update(yaml.safe_load(bad))
@@ -145,8 +160,12 @@ def test_load_config_rejects_invalid_yaml(tmp_path, bad):
         load_config(path)
 
 
-def test_config_round_trips_learning_rate_milestones(tmp_path):
-    """Round-trip a custom learning-rate milestone schedule."""
+def test_config_round_trips_learning_rate_milestones(tmp_path: Path) -> None:
+    """Round-trip a custom learning-rate milestone schedule.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+    """
     base = load_config("srcnn-x2")
     cfg = replace(base, optimizer=replace(base.optimizer, milestones=(10, 20), gamma=0.5))
     path = Path(tmp_path, "schedule.yaml")
@@ -154,8 +173,12 @@ def test_config_round_trips_learning_rate_milestones(tmp_path):
     assert load_config(path) == cfg
 
 
-def test_resume_settings_require_matching_benchmarks(sample_config):
-    """Keep selection inputs in resume settings but allow loader tuning."""
+def test_resume_settings_require_matching_benchmarks(sample_config: Config) -> None:
+    """Keep selection inputs in resume settings but allow loader tuning.
+
+    Args:
+        sample_config (Config): Small training recipe with local test data.
+    """
     settings = sample_config.build_resume_settings()
     loader_data = replace(sample_config.data, workers=3, prefetch_factor=4, validation_batch_size=1)
     assert settings != replace(sample_config, evaluation=EvaluationConfig((BENCHMARK,))).build_resume_settings()

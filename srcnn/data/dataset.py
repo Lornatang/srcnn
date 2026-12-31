@@ -34,7 +34,7 @@ class _ParquetDataset(Dataset):
 
     columns: tuple[str, ...]
 
-    def __init__(self, source: DatasetSource):
+    def __init__(self, source: DatasetSource) -> None:
         """Validate the split and select the columns required by its dataset.
 
         Args:
@@ -50,12 +50,7 @@ class _ParquetDataset(Dataset):
             if not re.fullmatch(r"[\w.-]+/[\w.-]+", source.dataset):
                 raise FileNotFoundError(f"Snapshot directory not found: {root}")
             root = Path(
-                snapshot_download(
-                    source.dataset,
-                    repo_type="dataset",
-                    revision=source.revision,
-                    allow_patterns=[f"data/{source.split}-*.parquet"],
-                )
+                snapshot_download(source.dataset, repo_type="dataset", revision=source.revision, allow_patterns=[f"data/{source.split}-*.parquet"])
             )
             revision = root.name
         elif source.revision is not None:
@@ -123,7 +118,7 @@ class TrainingDataset(_ParquetDataset):
 
     columns = ("filename", "image")
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config) -> None:
         """Load every original and initialize deterministic crop sampling.
 
         Args:
@@ -193,7 +188,7 @@ class BenchmarkDataset(_ParquetDataset):
 
     columns = ("filename", "lr", "gt", "scale", "degradation")
 
-    def __init__(self, source: BenchmarkSource, scale: int):
+    def __init__(self, source: BenchmarkSource, scale: int) -> None:
         """Select and validate the benchmark rows for one scale.
 
         Args:
@@ -257,15 +252,19 @@ def _initialize_worker(worker_id: int) -> None:
 
 
 def build_training_data(
-    config: Config, device: torch.device, *, rank: int = 0, world_size: int = 1
+    config: Config,
+    device: torch.device,
+    *,
+    rank: int = 0,
+    world_size: int = 1,
 ) -> tuple[DataLoader, dict[str, list[dict]], dict]:
     """Build a sharded training loader and cache full-image pairs by benchmark and shape.
 
     Args:
         config (Config): Recipe defining the training split, validation benchmarks and batch sizes.
         device (torch.device): Target device for the batches.
-        rank (int, optional): Process index within the training group.
-        world_size (int, optional): Number of processes sharing a global batch.
+        rank (int): Process index within the training group.
+        world_size (int): Number of processes sharing a global batch.
 
     Returns:
         tuple[DataLoader, dict[str, list[dict]], dict]: Training loader, cached benchmark batches and

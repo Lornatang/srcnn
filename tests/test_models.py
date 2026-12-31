@@ -18,8 +18,12 @@ from srcnn.models.networks import SRCNN
 
 
 @pytest.mark.parametrize("scale", [2, 3, 4])
-def test_srcnn_preserves_pre_upsampled_shape(scale):
-    """Preserve spatial size and state-dict keys for every supported scale."""
+def test_srcnn_preserves_pre_upsampled_shape(scale: int) -> None:
+    """Preserve spatial size and state-dict keys for every supported scale.
+
+    Args:
+        scale (int): Upscaling factor under test.
+    """
     model = SRCNN(scale, channels=8, mapping_channels=4).eval()
     keys = set(model.state_dict())
     assert keys == {
@@ -37,20 +41,29 @@ def test_srcnn_preserves_pre_upsampled_shape(scale):
 
 
 @pytest.mark.parametrize("scale", [0, 1, 5, 2.0, False])
-def test_srcnn_rejects_invalid_scale(scale):
-    """Reject unsupported and non-integer scale values."""
+def test_srcnn_rejects_invalid_scale(scale: int) -> None:
+    """Reject unsupported and non-integer scale values.
+
+    Args:
+        scale (int): Upscaling factor under test.
+    """
     with pytest.raises(ValueError):
         SRCNN(scale)
 
 
 @pytest.mark.parametrize("channels,mapping_channels", [(0, 4), (4, 0), (False, 4), (4, 2.0)])
-def test_srcnn_rejects_invalid_channel_widths(channels, mapping_channels):
-    """Reject non-positive and boolean channel widths."""
+def test_srcnn_rejects_invalid_channel_widths(channels: int, mapping_channels: int) -> None:
+    """Reject non-positive and boolean channel widths.
+
+    Args:
+        channels (int): Feature channel count.
+        mapping_channels (int): Channel count for the mapping layer.
+    """
     with pytest.raises(ValueError):
         SRCNN(2, channels, mapping_channels)
 
 
-def test_srcnn_preserves_gradients_outside_display_range():
+def test_srcnn_preserves_gradients_outside_display_range() -> None:
     """Keep gradients defined for raw predictions outside [0, 1]."""
     model = SRCNN(2, 4, 2)
     with torch.no_grad():
@@ -62,7 +75,7 @@ def test_srcnn_preserves_gradients_outside_display_range():
     assert model.reconstruction.bias.grad[0] > 0
 
 
-def test_srcnn_initialization_matches_paper():
+def test_srcnn_initialization_matches_paper() -> None:
     """Initialize every filter from N(0, 0.001) with zero biases."""
     torch.manual_seed(0)
     model = SRCNN()
@@ -73,7 +86,7 @@ def test_srcnn_initialization_matches_paper():
         assert torch.count_nonzero(layer.bias) == 0
 
 
-def test_srcnn_convolution_kernels_match_paper():
+def test_srcnn_convolution_kernels_match_paper() -> None:
     """Match the 9-5-5 convolution kernel sizes and activation layout."""
     model = SRCNN()
     assert tuple(model.features[0].weight.shape) == (64, 1, 9, 9)

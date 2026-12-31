@@ -22,21 +22,47 @@ import pytest
 from srcnn.config import BenchmarkSource, Config, DataConfig, DatasetSource, EvaluationConfig, ModelConfig, TrainingConfig
 
 
-def encode_image(image):
-    """Encode an OpenCV image as a Hugging Face image struct."""
+def encode_image(image: np.ndarray) -> dict:
+    """Encode an OpenCV image as a Hugging Face image struct.
+
+    Args:
+        image (np.ndarray): Image to encode.
+
+    Returns:
+        dict: Image cell containing PNG bytes and a null path.
+    """
     return {"bytes": cv2.imencode(".png", image)[1].tobytes(), "path": None}
 
 
 def write_shard(root: Path, rows: list[dict], file: str = "test-00000-of-00001.parquet") -> Path:
-    """Write one Parquet shard under the snapshot's data directory."""
+    """Write one Parquet shard under the snapshot's data directory.
+
+    Args:
+        root (Path): Directory containing the test data.
+        rows (list[dict]): Records to write to the Parquet shard.
+        file (str): Parquet shard filename.
+
+    Returns:
+        Path: Path to the written shard.
+    """
     path = Path(root, "data", file)
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pylist(rows), path)
     return path
 
 
-def make_image_pair(name="a.png", scale=2, value=127, lr_size=(32, 40)):
-    """Build a constant-color benchmark pair at the requested scale."""
+def make_image_pair(name: str = "a.png", scale: int = 2, value: int = 127, lr_size: tuple[int, int] = (32, 40)) -> dict:
+    """Build a constant-color benchmark pair at the requested scale.
+
+    Args:
+        name (str): Image filename.
+        scale (int): Upscaling factor under test.
+        value (int): Value under test.
+        lr_size (tuple[int, int]): Height and width of the low-resolution image.
+
+    Returns:
+        dict: Paired image record for a benchmark shard.
+    """
     height, width = lr_size
     return {
         "filename": name,
@@ -48,8 +74,15 @@ def make_image_pair(name="a.png", scale=2, value=127, lr_size=(32, 40)):
 
 
 @pytest.fixture
-def sample_config(tmp_path):
-    """Create a small training recipe with two synthetic benchmarks."""
+def sample_config(tmp_path: Path) -> Config:
+    """Create a small training recipe with two synthetic benchmarks.
+
+    Args:
+        tmp_path (Path): Temporary directory for this test.
+
+    Returns:
+        Config: Training recipe using temporary Parquet snapshots.
+    """
     rng = np.random.default_rng(7)
     rows = [{"filename": f"{i}.png", "image": encode_image(rng.integers(0, 256, (105, 129, 3), dtype=np.uint8))} for i in range(3)]
     originals = Path(tmp_path, "originals")
@@ -57,10 +90,7 @@ def sample_config(tmp_path):
     benchmark_b = Path(tmp_path, "B")
     write_shard(originals, rows, "validation-00000-of-00001.parquet")
     write_shard(benchmark_a, [make_image_pair(scale=scale, value=0) for scale in (2, 3, 4)])
-    write_shard(
-        benchmark_b,
-        [make_image_pair(name, scale, value) for scale in (2, 3, 4) for name, value in (("a.png", 127), ("b.png", 230))],
-    )
+    write_shard(benchmark_b, [make_image_pair(name, scale, value) for scale in (2, 3, 4) for name, value in (("a.png", 127), ("b.png", 230))])
     return Config(
         model=ModelConfig(scale=2, channels=4, mapping_channels=2),
         data=DataConfig(train=DatasetSource(str(originals), "validation"), patch_size=12, workers=0, batch_size=2),

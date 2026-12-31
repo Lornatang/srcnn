@@ -22,32 +22,32 @@ PRETRAINED_DIR = Path("results", "pretrained_models")
 TRAIN_DIR = Path("results", "train")
 
 
-def validate_scale(scale: int) -> None:
-    """Check a super-resolution factor before building a model or resizing.
-
-    Args:
-        scale: Requested integer magnification.
-
-    Raises:
-        ValueError: If the scale is unsupported.
-    """
-    if type(scale) is not int or scale not in SUPPORTED_SCALES:
-        raise ValueError(f"scale must be one of {SUPPORTED_SCALES}")
-
-
 def _validate_int(name: str, value: int, minimum: int = 1) -> None:
     """Require an integer in range and reject booleans.
 
     Args:
-        name: Configuration field to report.
-        value: Field value to check.
-        minimum: Inclusive lower bound.
+        name (str): Configuration field to report.
+        value (int): Field value to check.
+        minimum (int): Inclusive lower bound.
 
     Raises:
         ValueError: If the value is not an integer or is below the minimum.
     """
     if type(value) is not int or value < minimum:
         raise ValueError(f"{name} must be an integer >= {minimum}")
+
+
+def validate_scale(scale: int) -> None:
+    """Check a super-resolution factor before building a model or resizing.
+
+    Args:
+        scale (int): Requested integer magnification.
+
+    Raises:
+        ValueError: If the scale is unsupported.
+    """
+    if type(scale) is not int or scale not in SUPPORTED_SCALES:
+        raise ValueError(f"scale must be one of {SUPPORTED_SCALES}")
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,11 @@ class DatasetSource:
 
     @property
     def name(self) -> str:
-        """The repository or directory basename used in evaluation reports."""
+        """The repository or directory basename used in evaluation reports.
+
+        Returns:
+            str: Name used in reports and saved runs.
+        """
         return Path(self.dataset).name
 
 
@@ -306,7 +310,11 @@ class Config:
 
     @property
     def name(self) -> str:
-        """The scale identifier shared by runs and exported weights."""
+        """The scale identifier shared by runs and exported weights.
+
+        Returns:
+            str: Name used in reports and saved runs.
+        """
         return f"srcnn-x{self.model.scale}"
 
     def build_resume_settings(self) -> dict:

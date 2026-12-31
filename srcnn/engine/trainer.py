@@ -43,28 +43,6 @@ from .evaluator import evaluate_batches
 from .runtime import TrainingContext, build_epoch_record, log_epoch_metrics, save_run_metadata, training_context
 
 
-def _build_generator(model: ModelConfig, resume: Path | None) -> SRCNN:
-    """Construct a fresh SRCNN or initialize it from matching standalone weights.
-
-    Args:
-        model: Architecture and optional starting weights.
-        resume: Checkpoint supplying the parameters when resuming.
-
-    Returns:
-        SRCNN: Trainable network with the configured architecture.
-
-    Raises:
-        ValueError: If the starting model has a different architecture.
-    """
-    architecture = {"scale": model.scale, "channels": model.channels, "mapping_channels": model.mapping_channels}
-    if resume or not model.initial_weights:
-        return SRCNN(**architecture)
-    generator = cast(SRCNN, load_weights(Path(model.initial_weights)))
-    if generator.architecture != architecture:
-        raise ValueError("Initial generator architecture does not match the recipe")
-    return generator.train()
-
-
 class Trainer:
     """Manage optimization, validation and checkpoints for one experiment.
 
@@ -77,14 +55,14 @@ class Trainer:
         progress (TrainingProgress): Batch counts, accepted updates and validation history.
     """
 
-    def __init__(self, config: Config, context: TrainingContext, resume: Path | None = None, *, metadata: dict | None = None):
+    def __init__(self, config: Config, context: TrainingContext, resume: Path | None = None, *, metadata: dict | None = None) -> None:
         """Initialize the network and optimizer required by the recipe.
 
         Args:
             config (Config): Model, optimization and evaluation settings.
-            context: Device and distributed process identity.
-            resume (Path | None, optional): Full checkpoint to restore in place of initial weights.
-            metadata (dict | None, optional): Training and benchmark snapshot identities
+            context (TrainingContext): Device and distributed process identity.
+            resume (Path | None): Full checkpoint to restore in place of initial weights.
+            metadata (dict | None): Training and benchmark snapshot identities
                 saved with the checkpoint and compared on resume.
 
         Raises:
@@ -119,6 +97,101 @@ class Trainer:
         else:
             self.progress, self.records = TrainingProgress(), TrainingRecords()
 
+    def train_batch(self, lr: torch.Tensor, gt: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Optimize the reconstruction objective and update the gradient scaler once per batch.
+
+        Args:
+            lr (torch.Tensor): Low-resolution RGB inputs in NCHW layout on the training device.
+                Inputs may also already be pre-upsampled to the target size.
+            gt (torch.Tensor): Aligned high-resolution RGB targets in the same layout.
+
+        Returns:
+            dict[str, torch.Tensor]: Detached scalar losses for the active objective.
+        """
+        if self.use_cuda:
+            lr = lr.contiguous(memory_format=torch.channels_last)
+            gt = gt.contiguous(memory_format=torch.channels_last)
+        _, losses = self._train_generator(lr, gt)
+        self._update_training_state()
+        return {name: value.detach() for name, value in losses.items()}
+
+    def train_epoch(self, training: DataLoader, log: Callable[[str, float, int], None] | None) -> None:
+        """Train one shuffled epoch using deterministic crops.
+
+        Args:
+            training (DataLoader): Rank-local batches of high-resolution patches.
+            log (Callable[[str, float, int], None] | None): Scalar logger on the primary rank.
+
+        Raises:
+            RuntimeError: If the generator did not complete an update.
+        """
+        training_config = self.config.train
+        epoch = self.progress.epoch
+        cast(DistributedSampler, training.sampler).set_epoch(epoch)
+        cast(TrainingDataset, training.dataset).epoch.fill_(epoch)
+        self.updated_optimizers.clear()
+        self.generator.train()
+        if self.use_cuda:
+            torch.backends.cudnn.benchmark = True
+        for index, batch in enumerate(training):
+            gt = batch["gt"].to(self.device, non_blocking=True).float().div_(255)
+            lr = bicubic_preupsample(gt, self.config.model.scale)
+            losses = self.train_batch(lr, gt)
+            if self.progress.step == 1 or self.progress.step % training_config.log_interval == 0:
+                values = torch.stack(list(losses.values()))
+                if self.context.distributed:
+                    dist.all_reduce(values)
+                    values.div_(self.context.world_size)
+                if log is not None:
+                    scalars = dict(zip(losses, values.tolist(), strict=True))
+                    for name, value in scalars.items():
+                        log(f"train/{name}", value, self.progress.step)
+                    print(f"Epoch {epoch + 1}/{training_config.epochs} batch {index + 1}/{len(training)} loss {scalars['generator']:.6f}")
+        if self.generator_optimizer not in self.updated_optimizers:
+            raise RuntimeError("No generator updates completed in this epoch")
+        for scheduler in self.schedulers:
+            if scheduler.optimizer in self.updated_optimizers:
+                scheduler.step()
+
+    def fit(self, training: DataLoader, validation: dict[str, list[dict]], run: Path) -> None:
+        """Train through the target epoch and export the final network.
+
+        Args:
+            training (DataLoader): Shuffled uint8 RGB target patches.
+            validation (dict[str, list[dict]]): Cached batches for this rank, grouped by benchmark.
+            run (Path): Directory for logs, checkpoints and exported weights.
+
+        Raises:
+            RuntimeError: If an entire epoch completes without a generator update.
+        """
+        training_config = self.config.train
+        with ExitStack() as stack:
+            if self.use_cuda:
+                stack.callback(setattr, torch.backends.cudnn, "benchmark", torch.backends.cudnn.benchmark)
+            report = training_writer = None
+            if self.context.is_main_process:
+                from torch.utils.tensorboard import SummaryWriter
+
+                # Training uses batch steps while validation uses epochs. Purge each timeline independently.
+                logs = Path(run, "tensorboard")
+                training_writer = stack.enter_context(SummaryWriter(str(Path(logs, "train")), purge_step=self.progress.step + 1))
+                writer = stack.enter_context(SummaryWriter(str(logs), purge_step=self.progress.epoch or None))
+                report = partial(log_epoch_metrics, add_scalar=writer.add_scalar)
+                if self.records.rows:
+                    report(self.records.rows[-1])
+            executor = stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="srcnn-save"))
+            pending = None
+            while self.progress.epoch < training_config.epochs:
+                self.train_epoch(training, training_writer.add_scalar if training_writer else None)
+                metrics = self._validate(validation)
+                if pending is not None:
+                    pending.result()
+                pending = self._save_epoch_checkpoint(run, metrics, executor, report=report)
+            if pending is not None:
+                pending.result()
+        if self.context.is_main_process:
+            save_weights(Path(run, "generator.pt"), self.eval_generator)
+
     def _prepare_model(self, name: str, model: SRCNN) -> tuple[SGD, nn.Module]:
         """Prepare a trainable network and register its checkpoint state.
 
@@ -143,13 +216,7 @@ class Trainer:
             {"params": model.map.parameters()},
             {"params": model.reconstruction.parameters(), "lr": settings.lr * settings.reconstruction_lr_scale},
         ]
-        optimizer = SGD(
-            param_groups,
-            lr=settings.lr,
-            momentum=settings.momentum,
-            weight_decay=settings.weight_decay,
-            nesterov=settings.nesterov,
-        )
+        optimizer = SGD(param_groups, lr=settings.lr, momentum=settings.momentum, weight_decay=settings.weight_decay, nesterov=settings.nesterov)
         self.optimizer_steps[optimizer] = 0
         optimizer.register_step_post_hook(lambda opt, *_: self.optimizer_steps.__setitem__(opt, self.optimizer_steps.get(opt, 0) + 1))
         self.components[name] = model
@@ -213,33 +280,15 @@ class Trainer:
         gt_y = gt_float if gt_float.size(1) == 1 else rgb_to_y(gt_float)
         return lr_y, gt_y
 
-    def train_batch(self, lr: torch.Tensor, gt: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Optimize the reconstruction objective and update the gradient scaler once per batch.
-
-        Args:
-            lr (torch.Tensor): Low-resolution RGB inputs in NCHW layout on the training device.
-                Inputs may also already be pre-upsampled to the target size.
-            gt (torch.Tensor): Aligned high-resolution RGB targets in the same layout.
-
-        Returns:
-            dict[str, torch.Tensor]: Detached scalar losses for the active objective.
-        """
-        if self.use_cuda:
-            lr = lr.contiguous(memory_format=torch.channels_last)
-            gt = gt.contiguous(memory_format=torch.channels_last)
-        _, losses = self._train_generator(lr, gt)
-        self._update_training_state()
-        return {name: value.detach() for name, value in losses.items()}
-
     def _train_generator(self, lr: torch.Tensor, gt: torch.Tensor) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         """Optimize the generator with MSE on the central valid luminance region.
 
         Args:
-            lr: Low-resolution RGB or luminance input batch.
-            gt: Matching high-resolution target batch.
+            lr (torch.Tensor): Low-resolution RGB or luminance input batch.
+            gt (torch.Tensor): Matching high-resolution target batch.
 
         Returns:
-            Generated luminance and scalar loss terms.
+            tuple[torch.Tensor, dict[str, torch.Tensor]]: Generated luminance and scalar loss terms.
         """
         lr_y, gt_y = self._prepare_luma(lr, gt)
         radius = self.generator.receptive_field_radius
@@ -258,15 +307,19 @@ class Trainer:
         return sr, losses
 
     def _save_epoch_checkpoint(
-        self, run: Path, metrics: EvaluationResult, executor: ThreadPoolExecutor, report: Callable[[dict], None] | None = None
+        self,
+        run: Path,
+        metrics: EvaluationResult,
+        executor: ThreadPoolExecutor,
+        report: Callable[[dict], None] | None = None,
     ) -> Future[None] | None:
         """Record common validation results and publish the epoch's artifacts.
 
         Args:
             run (Path): Experiment directory for portable weights and the full checkpoint.
-            metrics: Scores and counts for all benchmarks and their equal-weight means.
+            metrics (EvaluationResult): Scores and counts for all benchmarks and their equal-weight means.
             executor (ThreadPoolExecutor): Single background checkpoint writer.
-            report: Log one row after the checkpoint is durable.
+            report (Callable[[dict], None] | None): Log one row after the checkpoint is durable.
 
         Returns:
             Future[None] | None: Write to await on rank zero before saving another epoch.
@@ -278,7 +331,7 @@ class Trainer:
             Path(run, "last.pt"),
             self.progress,
             self.components,
-            self.settings,
+            settings=self.settings,
             executor=executor,
             rank=self.context.rank,
             records=self.records,
@@ -286,52 +339,14 @@ class Trainer:
             report=report,
         )
 
-    def train_epoch(self, training: DataLoader, log: Callable[[str, float, int], None] | None) -> None:
-        """Train one shuffled epoch using deterministic crops.
-
-        Args:
-            training: Rank-local batches of high-resolution patches.
-            log: Scalar logger on the primary rank.
-
-        Raises:
-            RuntimeError: If the generator did not complete an update.
-        """
-        training_config = self.config.train
-        epoch = self.progress.epoch
-        cast(DistributedSampler, training.sampler).set_epoch(epoch)
-        cast(TrainingDataset, training.dataset).epoch.fill_(epoch)
-        self.updated_optimizers.clear()
-        self.generator.train()
-        if self.use_cuda:
-            torch.backends.cudnn.benchmark = True
-        for index, batch in enumerate(training):
-            gt = batch["gt"].to(self.device, non_blocking=True).float().div_(255)
-            lr = bicubic_preupsample(gt, self.config.model.scale)
-            losses = self.train_batch(lr, gt)
-            if self.progress.step == 1 or self.progress.step % training_config.log_interval == 0:
-                values = torch.stack(list(losses.values()))
-                if self.context.distributed:
-                    dist.all_reduce(values)
-                    values.div_(self.context.world_size)
-                if log is not None:
-                    scalars = dict(zip(losses, values.tolist(), strict=True))
-                    for name, value in scalars.items():
-                        log(f"train/{name}", value, self.progress.step)
-                    print(f"Epoch {epoch + 1}/{training_config.epochs} batch {index + 1}/{len(training)} loss {scalars['generator']:.6f}")
-        if self.generator_optimizer not in self.updated_optimizers:
-            raise RuntimeError("No generator updates completed in this epoch")
-        for scheduler in self.schedulers:
-            if scheduler.optimizer in self.updated_optimizers:
-                scheduler.step()
-
     def _validate(self, validation: dict[str, list[dict]]) -> EvaluationResult:
         """Synchronize exported buffers and score all validation shards.
 
         Args:
-            validation: Local benchmark batches indexed by dataset name.
+            validation (dict[str, list[dict]]): Local benchmark batches indexed by dataset name.
 
         Returns:
-            Global scores after reducing distributed totals.
+            EvaluationResult: Global scores after reducing distributed totals.
         """
         # Avoid tuning cuDNN for each benchmark image shape.
         if self.use_cuda:
@@ -344,46 +359,29 @@ class Trainer:
                 for buffer in network.buffers():
                     if buffer.device.type == self.device.type:
                         dist.broadcast(buffer, src=0)
-        return evaluate_batches(self.eval_generator, validation, self.config, self.device, distributed=self.context.distributed)
+        return evaluate_batches(self.eval_generator, validation, self.config, device=self.device, distributed=self.context.distributed)
 
-    def fit(self, training: DataLoader, validation: dict[str, list[dict]], run: Path) -> None:
-        """Train through the target epoch and export the final network.
 
-        Args:
-            training (DataLoader): Shuffled uint8 RGB target patches.
-            validation (dict[str, list[dict]]): Cached batches for this rank, grouped by benchmark.
-            run (Path): Directory for logs, checkpoints and exported weights.
+def _build_generator(model: ModelConfig, resume: Path | None) -> SRCNN:
+    """Construct a fresh SRCNN or initialize it from matching standalone weights.
 
-        Raises:
-            RuntimeError: If an entire epoch completes without a generator update.
-        """
-        training_config = self.config.train
-        with ExitStack() as stack:
-            if self.use_cuda:
-                stack.callback(setattr, torch.backends.cudnn, "benchmark", torch.backends.cudnn.benchmark)
-            report = training_writer = None
-            if self.context.is_main_process:
-                from torch.utils.tensorboard import SummaryWriter
+    Args:
+        model (ModelConfig): Architecture and optional starting weights.
+        resume (Path | None): Checkpoint supplying the parameters when resuming.
 
-                # Training uses batch steps while validation uses epochs. Purge each timeline independently.
-                logs = Path(run, "tensorboard")
-                training_writer = stack.enter_context(SummaryWriter(str(Path(logs, "train")), purge_step=self.progress.step + 1))
-                writer = stack.enter_context(SummaryWriter(str(logs), purge_step=self.progress.epoch or None))
-                report = partial(log_epoch_metrics, add_scalar=writer.add_scalar)
-                if self.records.rows:
-                    report(self.records.rows[-1])
-            executor = stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="srcnn-save"))
-            pending = None
-            while self.progress.epoch < training_config.epochs:
-                self.train_epoch(training, training_writer.add_scalar if training_writer else None)
-                metrics = self._validate(validation)
-                if pending is not None:
-                    pending.result()
-                pending = self._save_epoch_checkpoint(run, metrics, executor, report)
-            if pending is not None:
-                pending.result()
-        if self.context.is_main_process:
-            save_weights(Path(run, "generator.pt"), self.eval_generator)
+    Returns:
+        SRCNN: Trainable network with the configured architecture.
+
+    Raises:
+        ValueError: If the starting model has a different architecture.
+    """
+    architecture = {"scale": model.scale, "channels": model.channels, "mapping_channels": model.mapping_channels}
+    if resume or not model.initial_weights:
+        return SRCNN(**architecture)
+    generator = cast(SRCNN, load_weights(Path(model.initial_weights)))
+    if generator.architecture != architecture:
+        raise ValueError("Initial generator architecture does not match the recipe")
+    return generator.train()
 
 
 def train(
@@ -400,11 +398,11 @@ def train(
 
     Args:
         config (Config | str | Path): Validated recipe or path to a YAML file.
-        device (str, optional): CPU, CUDA device or automatic device selection.
-        output (str | Path, optional): Parent directory for new experiments.
-        resume (str | Path | None, optional): Full training checkpoint. A resumed run
+        device (str): CPU, CUDA device or automatic device selection.
+        output (str | Path): Parent directory for new experiments.
+        resume (str | Path | None): Full training checkpoint. A resumed run
             continues in the checkpoint directory and ignores the output argument.
-        initial_weights (str | Path | None, optional): Override the initial generator for a fresh run.
+        initial_weights (str | Path | None): Override the initial generator for a fresh run.
 
     Returns:
         Path: Run directory containing the metrics, checkpoints and exported weights.
@@ -438,7 +436,7 @@ def train(
                 trainer.records.save_artifacts(run, recipe.evaluation.selection_metric)
             else:
                 run.mkdir(parents=True)
-            save_run_metadata(run, recipe, context, metadata, "eager", trainer.progress.epoch)
+            save_run_metadata(run, recipe, context, metadata=metadata, backend="eager", epoch=trainer.progress.epoch)
         trainer.fit(training, validation, run)
         if context.distributed:
             dist.barrier()
